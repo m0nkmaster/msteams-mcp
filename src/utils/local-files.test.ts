@@ -65,6 +65,33 @@ describe('openLocalUpload', () => {
     if (!result.ok) expect(result.error.message).toMatch(/is 9 bytes; the limit is 8 bytes/);
   });
 
+  describe('without upload roots', () => {
+    it.each([
+      ['a hidden directory', ['.ssh', 'id_ed25519']],
+      ['a hidden file', ['.env']],
+    ])('refuses a file in %s', async (_label, parts) => {
+      await mkdir(join(allowed, ...parts.slice(0, -1)), { recursive: true });
+      await writeFile(join(allowed, ...parts), 'secret');
+      const result = await openLocalUpload(join(allowed, ...parts));
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.message).toMatch(/hidden file or directory/);
+    });
+
+    it('refuses an innocent-looking symlink to a hidden file', async () => {
+      await mkdir(join(outside, '.aws'));
+      await writeFile(join(outside, '.aws', 'credentials'), 'secret');
+      await symlink(join(outside, '.aws', 'credentials'), join(allowed, 'notes.txt'));
+      const result = await openLocalUpload(join(allowed, 'notes.txt'));
+      expect(result.ok).toBe(false);
+    });
+
+    it('allows a hidden path once it is inside a configured root', async () => {
+      await mkdir(join(allowed, '.config'));
+      await writeFile(join(allowed, '.config', 'shared.txt'), 'ok');
+      await expect(openOk(join(allowed, '.config', 'shared.txt'), { roots: [allowed] })).resolves.toMatchObject({ size: 2 });
+    });
+  });
+
   describe('with upload roots', () => {
     it('allows a file inside a root', async () => {
       await expect(openOk(join(allowed, 'report.pdf'), { roots: [allowed] })).resolves.toMatchObject({ size: 9 });
