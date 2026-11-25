@@ -71,6 +71,46 @@ export interface RawConversationResponse {
   [key: string]: unknown;
 }
 
+/** Raw response from chatsvc GET /threads/{id}?view=msnp24Equivalent (roster). */
+export interface RawThreadResponse {
+  id?: string;
+  members?: Array<{
+    /** Member MRI, e.g. `8:orgid:<objectId>`. */
+    id?: string;
+    role?: string;
+    [key: string]: unknown;
+  }>;
+  properties?: {
+    threadType?: string;
+    productThreadType?: string;
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+}
+
+/** Raw Microsoft Graph driveItem fields used for chat attachments. */
+export interface RawGraphDriveItem {
+  id?: string;
+  name?: string;
+  size?: number;
+  webUrl?: string;
+  /** e.g. `"{0D4B1C9E-...},1"`; the GUID is the SharePoint list item unique ID. */
+  eTag?: string;
+  sharepointIds?: {
+    listId?: string;
+    listItemUniqueId?: string;
+    siteId?: string;
+    siteUrl?: string;
+    webId?: string;
+  };
+}
+
+/** Raw Microsoft Graph createUploadSession response. */
+export interface RawGraphUploadSession {
+  uploadUrl?: string;
+  expirationDateTime?: string;
+}
+
 /** Raw response from chatsvc /threads endpoint (create group chat). */
 export interface RawCreateThreadResponse {
   threadResource?: {

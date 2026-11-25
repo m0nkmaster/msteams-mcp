@@ -126,6 +126,10 @@ export const CHATSVC_API = {
   conversations: (region: string, baseUrl = DEFAULT_TEAMS_BASE_URL) =>
     `${baseUrl}/api/chatsvc/${region}/v1/users/ME/conversations?view=msnp24Equivalent&pageSize=200`,
 
+  /** Thread roster and properties (members with their MRIs). */
+  thread: (region: string, threadId: string, baseUrl = DEFAULT_TEAMS_BASE_URL) =>
+    `${baseUrl}/api/chatsvc/${region}/v1/threads/${encodeURIComponent(threadId)}?view=msnp24Equivalent`,
+
   /** Create a scheduled draft (future-dated message). */
   drafts: (region: string, baseUrl = DEFAULT_TEAMS_BASE_URL) =>
     `${baseUrl}/api/chatsvc/${region}/v1/users/ME/drafts`,
@@ -258,11 +262,30 @@ export const ASSIGNMENTS_API = {
 // Microsoft Graph API
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Microsoft Graph endpoints (mail). Uses the Teams client's own Graph token. */
+/** Microsoft Graph v1.0 base URL. */
+export const GRAPH_BASE_URL = 'https://graph.microsoft.com/v1.0';
+
+/** Microsoft Graph endpoints (mail, OneDrive). Uses the Teams client's own Graph token. */
 export const GRAPH_API = {
   /** A single message in the signed-in user's mailbox. */
   message: (id: string) =>
-    `https://graph.microsoft.com/v1.0/me/messages/${encodeURIComponent(id)}`,
+    `${GRAPH_BASE_URL}/me/messages/${encodeURIComponent(id)}`,
+
+  /** Simple upload (PUT content) of a file into a folder of the user's OneDrive root. */
+  driveUploadContent: (folder: string, fileName: string) =>
+    `${GRAPH_BASE_URL}/me/drive/root:/${encodeURIComponent(folder)}/${encodeURIComponent(fileName)}:/content`,
+
+  /** Create a resumable upload session for a file into a folder of the user's OneDrive root. */
+  driveCreateUploadSession: (folder: string, fileName: string) =>
+    `${GRAPH_BASE_URL}/me/drive/root:/${encodeURIComponent(folder)}/${encodeURIComponent(fileName)}:/createUploadSession`,
+
+  /** A drive item in the user's OneDrive. */
+  driveItem: (itemId: string) =>
+    `${GRAPH_BASE_URL}/me/drive/items/${encodeURIComponent(itemId)}`,
+
+  /** Grant permissions on a drive item in the user's OneDrive. */
+  driveItemInvite: (itemId: string) =>
+    `${GRAPH_BASE_URL}/me/drive/items/${encodeURIComponent(itemId)}/invite`,
 } as const;
 
 // ─────────────────────────────────────────────────────────────────────────────
