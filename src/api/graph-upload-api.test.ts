@@ -10,7 +10,7 @@ import {
   GRAPH_UPLOAD_CHUNK_UNIT_BYTES,
   GRAPH_INVITE_BATCH_SIZE,
 } from '../constants.js';
-import { uploadChatFile, grantReadAccess, buildInviteBody, uniqueIdFromETag } from './graph-upload-api.js';
+import { uploadChatFile, grantReadAccess, uniqueIdFromETag } from './graph-upload-api.js';
 
 vi.mock('../utils/http.js', () => ({ httpRequest: vi.fn() }));
 vi.mock('../utils/auth-guards.js', () => ({ requireGraphTokenAsync: vi.fn() }));
@@ -86,11 +86,28 @@ describe('uploadChatFile: simple upload', () => {
     expect(result.ok && result.value.uniqueId).toBe('0d4b1c9e-1111-2222-3333-444455556666');
   });
 
-  it('fails when Graph omits the SharePoint details Teams needs, naming the file location', async () => {
-    mockHttp.mockResolvedValueOnce(response({ id: '01ITEM' })).mockResolvedValueOnce(itemDetails({ sharepointIds: undefined }));
+  it('deletes the upload again when its SharePoint details cannot be read back', async () => {
+    mockHttp
+      .mockResolvedValueOnce(response({ id: '01ITEM', webUrl: `${SITE_URL}/Documents/x` }))
+      .mockResolvedValueOnce(itemDetails({ sharepointIds: undefined }))
+      .mockResolvedValueOnce(response({}, 204));
     const result = await uploadChatFile(memoryFile(Buffer.from('x')), 't');
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.message).toContain(`${SITE_URL}/Documents`);
+    if (!result.ok) expect(result.error.message).toContain('was deleted again');
+    expect(call(2)).toMatchObject({ url: 'https://graph.microsoft.com/v1.0/me/drive/items/01ITEM', opts: { method: 'DELETE' } });
+  });
+
+  it('names the stored file when the read-back fails and it cannot be deleted', async () => {
+    mockHttp
+      .mockResolvedValueOnce(response({ id: '01ITEM', webUrl: `${SITE_URL}/Documents/x` }))
+      .mockResolvedValueOnce(err(createError(ErrorCode.API_ERROR, 'HTTP 503')))
+      .mockResolvedValueOnce(err(createError(ErrorCode.API_ERROR, 'HTTP 503')));
+    const result = await uploadChatFile(memoryFile(Buffer.from('x')), 't');
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.message).toContain(`remains at ${SITE_URL}/Documents/x`);
+      expect([ErrorCode.AUTH_EXPIRED, ErrorCode.AUTH_REQUIRED]).not.toContain(result.error.code);
+    }
   });
 
   it('maps a rejected Graph token to a retryable API_ERROR, never AUTH_EXPIRED', async () => {
@@ -151,6 +168,66 @@ describe('uploadChatFile: upload session', () => {
     expect(mockHttp).toHaveBeenCalledTimes(1);
   });
 
+  it('handles a file that is an exact multiple of the chunk size', async () => {
+    const exact = Buffer.alloc(2 * GRAPH_UPLOAD_CHUNK_BYTES, 1);
+    mockHttp
+      .mockResolvedValueOnce(response({ uploadUrl: UPLOAD_URL }))
+      .mockResolvedValueOnce(response({ nextExpectedRanges: [`${GRAPH_UPLOAD_CHUNK_BYTES}-`] }, 202))
+      .mockResolvedValueOnce(response({ id: '01BIG' }, 201))
+      .mockResolvedValueOnce(itemDetails({ id: '01BIG' }));
+    const result = await uploadChatFile(memoryFile(exact, 'exact.bin'), 't');
+    expect(result.ok).toBe(true);
+    expect([1, 2].map(i => call(i).opts.headers?.['Content-Range'])).toEqual([
+      `bytes 0-${GRAPH_UPLOAD_CHUNK_BYTES - 1}/${exact.length}`,
+      `bytes ${GRAPH_UPLOAD_CHUNK_BYTES}-${exact.length - 1}/${exact.length}`,
+    ]);
+    expect(mockHttp).toHaveBeenCalledTimes(4);
+  });
+
+  it('does not retry chunks: a stored range cannot be re-sent', async () => {
+    mockHttp
+      .mockResolvedValueOnce(response({ uploadUrl: UPLOAD_URL }))
+      .mockResolvedValueOnce(response({}, 202))
+      .mockResolvedValueOnce(response({}, 202))
+      .mockResolvedValueOnce(response({ id: '01BIG' }, 201))
+      .mockResolvedValueOnce(itemDetails({ id: '01BIG' }));
+    await uploadChatFile(memoryFile(bytes, 'video.mp4'), 't');
+    for (const i of [1, 2, 3]) expect(call(i).opts.maxRetries).toBe(1);
+  });
+
+  it.each([
+    [ErrorCode.AUTH_EXPIRED, 'HTTP 401', ErrorCode.API_ERROR],
+    [ErrorCode.AUTH_REQUIRED, 'HTTP 403', ErrorCode.ACCESS_DENIED],
+  ])('reports a %s from the upload URL without an auth code', async (code, message, expected) => {
+    mockHttp
+      .mockResolvedValueOnce(response({ uploadUrl: UPLOAD_URL }))
+      .mockResolvedValueOnce(err(createError(code, message)))
+      .mockResolvedValueOnce(response({}, 204));
+    const result = await uploadChatFile(memoryFile(bytes, 'video.mp4'), 'graph-token');
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.code).toBe(expected);
+      expect(result.error.retryable).toBe(false);
+    }
+    // The pre-authenticated URL's refusal says nothing about the Graph token.
+    expect(invalidateAccessToken).not.toHaveBeenCalled();
+  });
+
+  it('does not cancel the session when the last chunk fails, and says the file may exist', async () => {
+    mockHttp
+      .mockResolvedValueOnce(response({ uploadUrl: UPLOAD_URL }))
+      .mockResolvedValueOnce(response({}, 202))
+      .mockResolvedValueOnce(response({}, 202))
+      .mockResolvedValueOnce(err(createError(ErrorCode.TIMEOUT, 'Request timed out')));
+    const result = await uploadChatFile(memoryFile(bytes, 'video.mp4'), 't');
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.message).toContain('may still have completed');
+      expect(result.error.retryable).toBe(false);
+    }
+    expect(mockHttp).toHaveBeenCalledTimes(4);
+  });
+
   it('cancels the session when a chunk fails', async () => {
     mockHttp
       .mockResolvedValueOnce(response({ uploadUrl: UPLOAD_URL }))
@@ -177,7 +254,6 @@ describe('grantReadAccess', () => {
       sendInvitation: false,
       roles: ['read'],
     });
-    expect(buildInviteBody(['a'])).toMatchObject({ roles: ['read'], requireSignIn: true, sendInvitation: false });
   });
 
   it('retries a refused batch one by one to name the members that failed', async () => {
@@ -189,6 +265,31 @@ describe('grantReadAccess', () => {
     expect(result.granted).toEqual(['a']);
     expect(result.failed).toHaveLength(1);
     expect(result.failed[0]).toMatchObject({ objectId: 'b', error: { message: expect.stringContaining('user not found') } });
+  });
+
+  it.each([
+    ['policy refusal (403)', createError(ErrorCode.AUTH_REQUIRED, 'HTTP 403: sharing disabled')],
+    ['rejected token (401)', createError(ErrorCode.AUTH_EXPIRED, 'HTTP 401')],
+    ['throttling', createError(ErrorCode.RATE_LIMITED, 'HTTP 429')],
+    ['outage', createError(ErrorCode.API_ERROR, 'HTTP 503')],
+  ])('stops at a systemic %s and marks everyone left as failed', async (_label, error) => {
+    mockHttp.mockResolvedValueOnce(err(error));
+    const ids = Array.from({ length: GRAPH_INVITE_BATCH_SIZE + 2 }, (_, i) => `id-${i}`);
+    const result = await grantReadAccess('01ITEM', ids, 't');
+    expect(result.granted).toEqual([]);
+    expect(result.failed.map(f => f.objectId)).toEqual(ids);
+    expect(mockHttp).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops one-by-one retries at a systemic error', async () => {
+    mockHttp
+      .mockResolvedValueOnce(err(createError(ErrorCode.INVALID_INPUT, 'HTTP 400')))
+      .mockResolvedValueOnce(response({ value: [] }))
+      .mockResolvedValueOnce(err(createError(ErrorCode.API_ERROR, 'HTTP 503')));
+    const result = await grantReadAccess('01ITEM', ['a', 'b', 'c'], 't');
+    expect(result.granted).toEqual(['a']);
+    expect(result.failed.map(f => f.objectId)).toEqual(['b', 'c']);
+    expect(mockHttp).toHaveBeenCalledTimes(3);
   });
 
   it('splits large rosters into batches', async () => {

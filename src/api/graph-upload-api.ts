@@ -23,7 +23,7 @@ import { type Result, ok, err } from '../types/result.js';
 import { type McpError, ErrorCode, createError } from '../types/errors.js';
 import type { RawGraphDriveItem, RawGraphUploadSession } from '../types/api-responses.js';
 import type { LocalUploadFile } from '../utils/local-files.js';
-import { SHAREPOINT_HOST, graphAuthError } from './graph-files-api.js';
+import { isSharePointUrl, graphAuthError } from './graph-files-api.js';
 import {
   GRAPH_SIMPLE_UPLOAD_MAX_BYTES,
   GRAPH_UPLOAD_CHUNK_BYTES,
@@ -86,18 +86,38 @@ export function uniqueIdFromETag(eTag: string | undefined): string | undefined {
 
 /**
  * Uploads a local file to the user's "Microsoft Teams Chat Files" OneDrive
- * folder and returns the resulting drive item (possibly renamed).
+ * folder and returns the resulting drive item (possibly renamed). If the file
+ * was stored but its details can't be read back, it is deleted again (best
+ * effort) so it isn't left behind unattached; the error names it otherwise.
  */
 export async function uploadChatFile(file: LocalUploadFile, token: string): Promise<Result<UploadedDriveItem>> {
   const uploaded = file.size <= GRAPH_SIMPLE_UPLOAD_MAX_BYTES
     ? await simpleUpload(file, token)
     : await sessionUpload(file, token);
   if (!uploaded.ok) return uploaded;
-  return getUploadedItem(uploaded.value, token);
+
+  const item = await getUploadedItem(uploaded.value.id, token);
+  if (item.ok) return item;
+  const deleted = await httpRequest(GRAPH_API.driveItem(uploaded.value.id), {
+    method: 'DELETE', headers: bearer(token), maxRetries: 1,
+  });
+  const where = uploaded.value.webUrl ?? `item ${uploaded.value.id} in your OneDrive "${TEAMS_CHAT_FILES_FOLDER}" folder`;
+  return err({
+    ...item.error,
+    message: deleted.ok
+      ? `${item.error.message} The uploaded copy of ${file.name} was deleted again.`
+      : `${item.error.message} The uploaded copy of ${file.name} could not be deleted and remains at ${where}.`,
+  });
+}
+
+/** What an upload response tells us about the stored file. */
+interface StoredItem {
+  id: string;
+  webUrl?: string;
 }
 
 /** One PUT with the whole (small) file. Not retried: a retry could duplicate it. */
-async function simpleUpload(file: LocalUploadFile, token: string): Promise<Result<string>> {
+async function simpleUpload(file: LocalUploadFile, token: string): Promise<Result<StoredItem>> {
   let body: Buffer;
   try {
     body = await file.read(0, file.size);
@@ -115,16 +135,18 @@ async function simpleUpload(file: LocalUploadFile, token: string): Promise<Resul
       timeoutMs: GRAPH_UPLOAD_REQUEST_TIMEOUT_MS,
     });
   if (!response.ok) return err(graphFailure(response.error, token, `Uploading ${file.name} failed`));
-  return itemIdOf(response.value.data, file);
+  return storedItemOf(response.value.data, file);
 }
 
 /**
  * Resumable upload: create a session, then PUT consecutive chunks to its
- * pre-authenticated SharePoint URL (no bearer token). Chunks are retried by
- * `httpRequest`, which is safe because each PUT names its byte range. A failed
- * upload cancels the session so no partial file is left behind.
+ * pre-authenticated SharePoint URL (no bearer token). Chunks are not retried:
+ * re-sending a range the server already stored is refused (409/416). A
+ * failure before the last chunk cancels the session, so no partial file is
+ * left; a failed last chunk may still have been committed, so the session is
+ * left alone and the error says the file may exist.
  */
-async function sessionUpload(file: LocalUploadFile, token: string): Promise<Result<string>> {
+async function sessionUpload(file: LocalUploadFile, token: string): Promise<Result<StoredItem>> {
   const session = await httpRequest<RawGraphUploadSession>(
     GRAPH_API.driveCreateUploadSession(TEAMS_CHAT_FILES_FOLDER, file.name),
     {
@@ -143,6 +165,7 @@ async function sessionUpload(file: LocalUploadFile, token: string): Promise<Resu
 
   for (let start = 0; start < file.size; start += GRAPH_UPLOAD_CHUNK_BYTES) {
     const end = Math.min(start + GRAPH_UPLOAD_CHUNK_BYTES, file.size) - 1;
+    const isLast = end === file.size - 1;
     let chunk: Buffer;
     try {
       chunk = await file.read(start, end - start + 1);
@@ -158,38 +181,49 @@ async function sessionUpload(file: LocalUploadFile, token: string): Promise<Resu
       },
       body: new Uint8Array(chunk),
       redirect: 'error',
+      maxRetries: 1,
       timeoutMs: GRAPH_UPLOAD_REQUEST_TIMEOUT_MS,
     });
     if (!response.ok) {
-      await cancelSession(uploadUrl);
-      return err({ ...response.error, message: `Uploading ${file.name} failed at byte ${start}: ${response.error.message}` });
+      const error = uploadUrlFailure(response.error, `Uploading ${file.name} failed at byte ${start}`);
+      if (!isLast) {
+        await cancelSession(uploadUrl);
+        return err(error);
+      }
+      return err({ ...error, retryable: false, message: `${error.message}. The upload may still have completed: check your OneDrive "${TEAMS_CHAT_FILES_FOLDER}" folder for ${file.name} (or a renamed copy) before retrying.` });
     }
-    if (end === file.size - 1) return itemIdOf(response.value.data, file);
+    if (isLast) return storedItemOf(response.value.data, file);
   }
   // Unreachable for size > 0: sessions are only used above the simple-upload limit.
   return err(createError(ErrorCode.API_ERROR, `Upload of ${file.name} did not complete`, { retryable: false }));
+}
+
+/**
+ * The upload URL carries its own authorisation, so a 401/403 from it says
+ * nothing about the Teams session: report it without an auth code, which
+ * would make the server log in again and re-run (re-upload) the whole call.
+ */
+function uploadUrlFailure(error: McpError, action: string): McpError {
+  if (error.code === ErrorCode.AUTH_EXPIRED) {
+    return createError(ErrorCode.API_ERROR, `${action}: the upload session was rejected or has expired (${error.message})`, { retryable: false });
+  }
+  if (error.code === ErrorCode.AUTH_REQUIRED) {
+    return createError(ErrorCode.ACCESS_DENIED, `${action}: ${error.message}`, { retryable: false });
+  }
+  return { ...error, message: `${action}: ${error.message}` };
 }
 
 async function cancelSession(uploadUrl: string): Promise<void> {
   await httpRequest(uploadUrl, { method: 'DELETE', redirect: 'error', maxRetries: 1 }).catch(() => undefined);
 }
 
-function isSharePointUrl(url: string | undefined): url is string {
-  if (!url) return false;
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === 'https:' && SHAREPOINT_HOST.test(parsed.hostname);
-  } catch {
-    return false;
-  }
-}
-
-function itemIdOf(item: RawGraphDriveItem, file: LocalUploadFile): Result<string> {
+function storedItemOf(item: RawGraphDriveItem, file: LocalUploadFile): Result<StoredItem> {
   if (!item?.id) {
     return err(createError(ErrorCode.API_ERROR,
-      `Microsoft Graph accepted ${file.name} but returned no item id`, { retryable: false }));
+      `Microsoft Graph accepted ${file.name} but returned no item id; check your OneDrive "${TEAMS_CHAT_FILES_FOLDER}" folder for it before retrying`,
+      { retryable: false }));
   }
-  return ok(item.id);
+  return ok({ id: item.id, webUrl: item.webUrl });
 }
 
 function readError(file: LocalUploadFile, error: unknown): McpError {
@@ -211,7 +245,7 @@ async function getUploadedItem(itemId: string, token: string): Promise<Result<Up
   const siteUrl = item.sharepointIds?.siteUrl;
   if (!item.id || !item.name || !item.webUrl || !uniqueId || !siteUrl) {
     return err(createError(ErrorCode.API_ERROR,
-      `Microsoft Graph did not return the SharePoint details Teams needs for the uploaded file${item.webUrl ? ` (${item.webUrl})` : ''}`,
+      'Microsoft Graph did not return the SharePoint details Teams needs for the uploaded file.',
       { retryable: false }));
   }
   return ok({
@@ -229,13 +263,22 @@ async function getUploadedItem(itemId: string, token: string): Promise<Result<Up
   });
 }
 
+/** Errors about a particular recipient; anything else (policy, throttling, outage, token) applies to all. */
+const RECIPIENT_ERROR_CODES = new Set([ErrorCode.INVALID_INPUT, ErrorCode.NOT_FOUND]);
+
 /**
  * Grants read access on a drive item to users by Entra object ID, without an
- * invitation email. Requests are batched; when a batch is refused, its
- * recipients are retried one by one so the failures can be named.
+ * invitation email. Requests are batched. A batch refused for a
+ * recipient-specific reason is retried one by one so the failures can be
+ * named; a systemic refusal marks every remaining recipient failed with that
+ * error and stops (the token may have just been discarded).
  */
 export async function grantReadAccess(itemId: string, objectIds: string[], token: string): Promise<GrantResult> {
   const result: GrantResult = { granted: [], failed: [] };
+  const failRest = (from: number, error: McpError) => {
+    result.failed.push(...objectIds.slice(from).map(objectId => ({ objectId, error })));
+    return result;
+  };
   for (let i = 0; i < objectIds.length; i += GRAPH_INVITE_BATCH_SIZE) {
     const batch = objectIds.slice(i, i + GRAPH_INVITE_BATCH_SIZE);
     const batchError = await invite(itemId, batch, token);
@@ -243,14 +286,16 @@ export async function grantReadAccess(itemId: string, objectIds: string[], token
       result.granted.push(...batch);
       continue;
     }
+    if (!RECIPIENT_ERROR_CODES.has(batchError.code)) return failRest(i, batchError);
     if (batch.length === 1) {
       result.failed.push({ objectId: batch[0], error: batchError });
       continue;
     }
-    for (const objectId of batch) {
-      const error = await invite(itemId, [objectId], token);
-      if (error) result.failed.push({ objectId, error });
-      else result.granted.push(objectId);
+    for (let j = 0; j < batch.length; j++) {
+      const error = await invite(itemId, [batch[j]], token);
+      if (!error) result.granted.push(batch[j]);
+      else if (RECIPIENT_ERROR_CODES.has(error.code)) result.failed.push({ objectId: batch[j], error });
+      else return failRest(i + j, error);
     }
   }
   return result;
