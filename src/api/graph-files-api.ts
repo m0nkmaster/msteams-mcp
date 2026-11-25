@@ -35,7 +35,16 @@ import { DOWNLOAD_INACTIVITY_TIMEOUT_MS } from '../constants.js';
 const DRIVE_ITEM_URL = /^https:\/\/graph\.microsoft\.com\/v1\.0\/drives\/[A-Za-z0-9!_-]+\/items\/[A-Za-z0-9!_-]+$/;
 
 /** SharePoint/OneDrive hosts: web URLs to resolve, and the only download-link hosts. */
-export const SHAREPOINT_HOST = /\.sharepoint(?:-mil)?\.(?:com|us|de|cn)$/;
+const SHAREPOINT_HOST = /\.sharepoint(?:-mil)?\.(?:com|us|de|cn)$/;
+
+/** True for a plain HTTPS SharePoint/OneDrive URL (no credentials or port). */
+export function isSharePointUrl(url: string | undefined): url is string {
+  if (!url) return false;
+  let parsed: URL;
+  try { parsed = new URL(url); } catch { return false; }
+  return parsed.protocol === 'https:' && !parsed.username && !parsed.password && !parsed.port
+    && SHAREPOINT_HOST.test(parsed.hostname);
+}
 
 /**
  * Map an accepted URL to the Graph drive-item URL to request, or null. A
@@ -43,11 +52,7 @@ export const SHAREPOINT_HOST = /\.sharepoint(?:-mil)?\.(?:com|us|de|cn)$/;
  */
 function toDriveItemUrl(url: string): string | null {
   if (DRIVE_ITEM_URL.test(url)) return url;
-  let parsed: URL;
-  try { parsed = new URL(url); } catch { return null; }
-  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port || !SHAREPOINT_HOST.test(parsed.hostname)) {
-    return null;
-  }
+  if (!isSharePointUrl(url)) return null;
   return `https://graph.microsoft.com/v1.0/shares/u!${Buffer.from(url).toString('base64url')}/driveItem`;
 }
 
@@ -109,9 +114,7 @@ export async function downloadFile(url: string, outputPath: string): Promise<Res
     return err(createError(ErrorCode.ACCESS_DENIED, 'The owner has blocked downloading this file', { retryable: false }));
   }
   const downloadUrl = item['@microsoft.graph.downloadUrl'];
-  let downloadHost = '';
-  try { downloadHost = downloadUrl ? new URL(downloadUrl).hostname : ''; } catch { /* handled below */ }
-  if (!downloadUrl?.startsWith('https://') || !SHAREPOINT_HOST.test(downloadHost)) {
+  if (!isSharePointUrl(downloadUrl)) {
     return err(createError(ErrorCode.API_ERROR, 'Microsoft Graph did not return a SharePoint download link for this file', { retryable: false }));
   }
 
