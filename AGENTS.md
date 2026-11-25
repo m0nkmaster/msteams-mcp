@@ -58,6 +58,8 @@ src/
 │   ├── tags-api.ts       # Channel tags (mt/part teams/{groupId}/tags)
 │   ├── assignments-api.ts # EDU Assignments (assignments.edu.cloud.microsoft, OneNote EDU)
 │   ├── graph-files-api.ts # File downloads via Microsoft Graph (shared files and assignment attachments)
+│   ├── graph-upload-api.ts # Chat file uploads to OneDrive (simple PUT / chunked upload session) and read grants (invite)
+│   ├── chat-attachments.ts # teams_send_message attachments: target checks, roster, upload + share, properties.files
 │   ├── graph-mail-api.ts  # Single-email reads via Microsoft Graph /me/messages
 │   └── profile-api.ts    # Resolve MRIs to profiles (middleTier fetchShortProfile)
 ├── browser/              # Playwright browser automation (login only)
@@ -69,6 +71,7 @@ src/
 │   ├── http.ts           # HTTP client with retry, timeout, error handling
 │   ├── api-config.ts     # API endpoints and header configuration
 │   ├── logger.ts         # Prefixed logger used for all production logging
+│   ├── local-files.ts    # Safe local file access for uploads (regular files, size limit, TEAMS_UPLOAD_ROOTS)
 │   └── auth-guards.ts    # Reusable auth check utilities (Result types)
 ├── types/
 │   ├── teams.ts          # Teams data interfaces
@@ -145,6 +148,7 @@ Different Teams APIs use different auth mechanisms:
 | **Profiles** (mt/part fetchShortProfile) | Skype Spaces token + `skypetoken_asm` | `requireSkypeSpacesAuthWithConfig()` |
 | **Tags** (mt/part teams/{groupId}/tags) | Skype Spaces token + `skypetoken_asm` | `requireSkypeSpacesAuth()` |
 | **File downloads** (Graph drive items; SharePoint URLs resolved via `/shares`) | Teams client's Graph JWT (aud `https://graph.microsoft.com`); the resulting `downloadUrl` is pre-authenticated and gets no header | `requireGraphTokenAsync()` |
+| **Chat file uploads** (Graph `/me/drive` "Microsoft Teams Chat Files" upload + `/invite`; roster from chatsvc `/v1/threads/{id}`) | Teams client's Graph JWT (`Files.ReadWrite.All`); upload-session chunk PUTs go to the pre-authenticated SharePoint `uploadUrl` with no header | `requireGraphTokenAsync()` + `requireMessageAuthWithConfig()` |
 | **Email read** (Graph `/me/messages/{id}`) | Teams client's Graph JWT (`Mail.ReadWrite`); ids are Graph REST ids (the EWS id made URL-safe) | `requireGraphTokenAsync()` |
 | **Assignments** (assignments.edu.cloud.microsoft) | JWT Bearer for the Assignments app (aud `8f348934-…`) + `MS-Int-AppID: assignments-ui` header | `requireAssignmentsTokenAsync()` |
 
@@ -286,6 +290,15 @@ Conversation ID patterns: channels `19:xxx@thread.tacv2`; meetings `19:meeting_x
 - **User ID formats**: `extractObjectId()` in `parsers.ts` handles raw GUIDs, MRIs (`8:orgid:...`), tenant-suffixed IDs, base64 GUIDs (little-endian), and Skype IDs.
 - **Deleted messages**: returned with empty `content` and a `deletetime` property; filtered out in `getThreadMessages()` to avoid phantom "empty" messages.
 - **Message ordering**: chatsvc can return its newest page first even with `startTime`. Follow `_metadata.backwardLink` to reach older messages. `getThreadMessages()` defaults to `order: 'desc'` but accepts `'asc'` for chronological reading.
+
+### Chat file attachments
+
+`teams_send_message` `attachments` reproduces what Teams web does in chats: upload to the sender's OneDrive folder "Microsoft Teams Chat Files", grant the other members read access (`invite` by Entra object ID, `requireSignIn`, no email), and send the message with a JSON-encoded `properties.files` array (`permissionScope: "users"`). The `properties.files` shape was reverse-engineered from Teams web traffic; the file `itemid`/`id` is the SharePoint list item unique ID (`sharepointIds.listItemUniqueId`, or the GUID in the item's `eTag`).
+
+- **Targets**: 1:1 (`@unq.gbl.spaces`, members from the ID), group/meeting chats (`@thread.v2`, members from the chatsvc thread roster) and `48:notes` (no grant). Channels (`@thread.tacv2`, or a legacy `@thread.skype` whose roster says it is a channel) are refused: their files belong in the team's SharePoint site. Scheduled messages are drafts and can't carry files.
+- **Ordering**: every local file and the target are validated before the first upload; the message is sent only after every upload. A failure after an upload reports the uploaded files' `webUrl`s so nothing is orphaned unseen.
+- **Partial sharing**: members that aren't `8:orgid:` (visitors, consumer accounts, bots) and refused grants (e.g. federated users from another tenant) become `warnings` in a successful result, never a silent success.
+- **Local files**: `utils/local-files.ts` accepts only absolute paths to regular files within `MAX_ATTACHMENT_SIZE_BYTES`, reads them through one handle in bounded ranges, and with `TEAMS_UPLOAD_ROOTS` set requires the real path (symlinks resolved) to be inside a listed root.
 
 ### Known limitations
 
