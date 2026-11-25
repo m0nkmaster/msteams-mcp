@@ -106,7 +106,9 @@ npx playwright install firefox
 
 `TEAMS_BROWSER` also accepts `chrome` and `msedge`.
 
-`teams_send_message` can attach files from the machine the server runs on. To limit which files it may read and upload, set `TEAMS_UPLOAD_ROOTS` to one or more absolute directories, separated by `:` (`;` on Windows). A file is then accepted only when its real path, with symlinks resolved, is inside one of them. Unset, any regular file the server process can read is allowed.
+`teams_send_message` can attach files from the machine the server runs on. To limit which files it may read and upload, set `TEAMS_UPLOAD_ROOTS` to one or more absolute directories, separated by `:` (`;` on Windows). A file is then accepted only when its real path, with symlinks resolved, is inside one of them. Unset, any regular file the server process can read is allowed, except paths with a hidden file or directory in them (`~/.ssh`, `~/.aws`, `~/.config`, `.env`).
+
+**Security note:** the model chooses which files to attach, and text in a Teams message, email or file it reads could try to talk it into sending something private. Set `TEAMS_UPLOAD_ROOTS` to a folder meant for sharing if your MCP client approves tool calls automatically.
 
 ```json
 "env": { "TEAMS_UPLOAD_ROOTS": "/Users/me/Documents/share:/Users/me/Downloads" }
@@ -381,6 +383,7 @@ npm run cli -- send "Hi" --to "conversation-id"
 - **Token expiry** - Tokens expire after ~1 hour; headless refresh is attempted or run `teams_login` again when needed
 - **Undocumented APIs** - Uses Microsoft's internal APIs which may change without notice
 - **Search limitations** - Full-text search only; thread replies not matching search terms won't appear (but LLM will likely use `teams_get_thread` for full context)
+- **File attachments** - 1:1, group and meeting chats and self-notes only (not channels or scheduled messages); members outside your organisation's directory are not given access automatically and are listed as warnings
 - **Assignments** - Education tenants only. Turn-in and undo turn-in act on your real account; handing in again records a new hand-in date that your teacher sees
 
 

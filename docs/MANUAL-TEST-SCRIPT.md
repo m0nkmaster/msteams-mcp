@@ -213,6 +213,7 @@ the chunked upload-session paths run.
    - scheduleAt="<future time>" with attachments → INVALID_INPUT
    - attachments=[{"path":"relative.txt"}], a directory, or /dev/null → INVALID_INPUT
    - 11 attachments → schema validation error
+   - a file under a hidden directory (e.g. ~/.config/x.txt) with TEAMS_UPLOAD_ROOTS unset → INVALID_INPUT (hidden path)
 8. Restart the server with TEAMS_UPLOAD_ROOTS=/tmp/mcp-test:
    - a file in /tmp/mcp-test → accepted
    - a file elsewhere, or a symlink in /tmp/mcp-test pointing outside it → INVALID_INPUT naming TEAMS_UPLOAD_ROOTS
