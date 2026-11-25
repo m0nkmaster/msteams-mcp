@@ -16,6 +16,7 @@ import { resolveNames } from './profile-api.js';
 import { SELF_CHAT_ID, MRI_ORGID_PREFIX, DEFAULT_WAIT_SECONDS, DEFAULT_WAIT_INTERVAL_SECONDS, MAX_WAIT_SECONDS } from '../constants.js';
 import { formatHumanReadableDate } from './chatsvc-common.js';
 import type { RawChatsvcMessage, RawConversationResponse, RawCreateThreadResponse } from '../types/api-responses.js';
+import type { ChatFileEntry } from './chat-attachments.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -125,6 +126,12 @@ export interface SendMessageOptions {
    * combined with mentions or a thread reply.
    */
   scheduleAt?: string;
+  /**
+   * Files already uploaded and shared (see `prepareChatAttachments()`), sent
+   * as the message's JSON-encoded `properties.files`. Not supported with
+   * `scheduleAt`.
+   */
+  files?: ChatFileEntry[];
 }
 
 /** Result of getting a 1:1 conversation. */
@@ -185,7 +192,7 @@ export async function sendMessage(
   }
   const { auth, region, baseUrl } = authResult.value;
 
-  const { replyToMessageId, contentType = 'markdown', subject, scheduleAt } = options;
+  const { replyToMessageId, contentType = 'markdown', subject, scheduleAt, files } = options;
   const displayName = getUserDisplayName() || 'User';
 
   const clientMessageId = generateClientMessageId();
@@ -196,10 +203,10 @@ export async function sendMessage(
   // Scheduled send goes through the chatsvc drafts API (same as the Teams web
   // client). Drafts do not support mentions or thread replies.
   if (scheduleAt) {
-    if (resolved.mentions.length > 0 || replyToMessageId) {
+    if (resolved.mentions.length > 0 || replyToMessageId || files?.length) {
       return err(createError(
         ErrorCode.INVALID_INPUT,
-        'Scheduled messages cannot include @mentions or be thread replies. Remove scheduleAt, or the mention/replyToMessageId.'
+        'Scheduled messages cannot include @mentions or attachments, or be thread replies. Remove scheduleAt, or the mention/attachments/replyToMessageId.'
       ));
     }
     const parsedTime = parseScheduleTime(scheduleAt);
@@ -246,6 +253,9 @@ export async function sendMessage(
   }
   if (subject && subject.trim()) {
     properties.subject = subject.trim();
+  }
+  if (files && files.length > 0) {
+    properties.files = JSON.stringify(files);
   }
   if (Object.keys(properties).length > 0) {
     body.properties = properties;
