@@ -16,7 +16,7 @@ import { resolveNames } from './profile-api.js';
 import { SELF_CHAT_ID, MRI_ORGID_PREFIX, DEFAULT_WAIT_SECONDS, DEFAULT_WAIT_INTERVAL_SECONDS, MAX_WAIT_SECONDS } from '../constants.js';
 import { formatHumanReadableDate } from './chatsvc-common.js';
 import type { RawChatsvcMessage, RawConversationResponse, RawCreateThreadResponse } from '../types/api-responses.js';
-import type { ChatFileEntry } from './chat-attachments.js';
+import type { ChatFileEntry } from '../types/teams.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -787,7 +787,7 @@ export async function getConversationProperties(
   if (productType) {
     if (productType === 'Meeting') {
       conversationType = 'Meeting';
-    } else if (productType.includes('Channel') || productType === 'TeamsTeam') {
+    } else if (isChannelThread(productType)) {
       conversationType = 'Channel';
     } else if (productType === 'Chat' || productType === 'OneOnOne') {
       conversationType = 'Chat';
@@ -808,6 +808,15 @@ export async function getConversationProperties(
   }
 
   return ok({ displayName, conversationType });
+}
+
+/**
+ * True for a channel or team thread (not a chat or meeting), judged by
+ * chatsvc's `productThreadType`, or by `threadType` when that is absent.
+ */
+export function isChannelThread(productType: string | undefined, threadType?: string): boolean {
+  if (productType) return productType.includes('Channel') || productType === 'TeamsTeam';
+  return threadType === 'topic' || threadType === 'space';
 }
 
 /**

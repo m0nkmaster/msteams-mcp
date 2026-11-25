@@ -263,13 +263,13 @@ export const ASSIGNMENTS_API = {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /** Microsoft Graph v1.0 base URL. */
-export const GRAPH_BASE_URL = 'https://graph.microsoft.com/v1.0';
+const GRAPH_BASE_URL = 'https://graph.microsoft.com/v1.0';
 
 /** Microsoft Graph endpoints (mail, OneDrive). Uses the Teams client's own Graph token. */
 export const GRAPH_API = {
   /** A single message in the signed-in user's mailbox. */
   message: (id: string) =>
-    `${GRAPH_BASE_URL}/me/messages/${encodeURIComponent(id)}`,
+    `https://graph.microsoft.com/v1.0/me/messages/${encodeURIComponent(id)}`,
 
   /** Simple upload (PUT content) of a file into a folder of the user's OneDrive root. */
   driveUploadContent: (folder: string, fileName: string) =>

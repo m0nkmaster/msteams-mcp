@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { sendMessage } from '../api/chatsvc-api.js';
-import { prepareChatAttachments, type ChatFileEntry, type UploadedAttachment } from '../api/chat-attachments.js';
+import { prepareChatAttachments, type UploadedAttachment } from '../api/chat-attachments.js';
+import type { ChatFileEntry } from '../types/teams.js';
 import { ok, err } from '../types/result.js';
 import { ErrorCode, createError } from '../types/errors.js';
 import { MAX_MESSAGE_ATTACHMENTS } from '../constants.js';
@@ -62,7 +63,7 @@ describe('teams_send_message attachments', () => {
   });
 
   it('does not send when preparing the attachments fails', async () => {
-    vi.mocked(prepareChatAttachments).mockResolvedValueOnce(err({ error: createError(ErrorCode.INVALID_INPUT, 'channels unsupported'), uploaded: [] }));
+    vi.mocked(prepareChatAttachments).mockResolvedValueOnce(err(createError(ErrorCode.INVALID_INPUT, 'channels unsupported')));
     const result = await run({ content: 'x', conversationId: '19:c@thread.tacv2', attachments: [{ path: '/a' }] });
     expect(result).toMatchObject({ success: false, error: { message: 'channels unsupported' } });
     expect(sendMessage).not.toHaveBeenCalled();
@@ -76,6 +77,26 @@ describe('teams_send_message attachments', () => {
     expect(result.error.code).toBe(ErrorCode.API_ERROR);
     expect(result.error.message).toContain('HTTP 500: chatsvc down');
     expect(result.error.message).toContain(UPLOADED.webUrl);
+  });
+
+  it.each([ErrorCode.AUTH_EXPIRED, ErrorCode.AUTH_REQUIRED])(
+    'turns a %s from sending after uploads into a non-auth error, so auto-login cannot re-upload',
+    async code => {
+      vi.mocked(sendMessage).mockResolvedValueOnce(err(createError(code, 'HTTP 401')));
+      const result = await run({ content: 'x', conversationId: CHAT, attachments: [{ path: '/home/ada/a.txt' }] });
+      expect(result.success).toBe(false);
+      if (result.success) return;
+      expect(result.error.code).toBe(ErrorCode.API_ERROR);
+      expect(result.error.retryable).toBe(false);
+      expect(result.error.message).toContain(UPLOADED.webUrl);
+      expect(result.error.suggestions.join(' ')).toMatch(/teams_login, then resend/);
+    });
+
+  it('keeps auth errors as they are when nothing was uploaded', async () => {
+    await run({ content: 'hi' });
+    vi.mocked(sendMessage).mockResolvedValueOnce(err(createError(ErrorCode.AUTH_EXPIRED, 'HTTP 401')));
+    const result = await run({ content: 'hi' });
+    expect(result).toMatchObject({ success: false, error: { code: ErrorCode.AUTH_EXPIRED } });
   });
 
   it('leaves messages without attachments untouched', async () => {

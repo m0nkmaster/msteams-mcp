@@ -13,22 +13,33 @@
  * live in the team's SharePoint site, not the sender's OneDrive, so channels
  * are refused before anything is uploaded.
  *
- * Every local file is validated before the first upload. Members that cannot
- * be granted access (non-`8:orgid` identities such as federated or anonymous
- * users, or a refused grant) are reported as warnings; the files are still
- * attached for everyone else.
+ * The target, its member list and every local file are checked before the
+ * first upload, so an error up to that point (including an auth error, which
+ * makes the server log in and re-run the call) has uploaded nothing. After the
+ * first upload, errors never carry an auth code, so a re-run can't upload
+ * duplicates, and they list the files already uploaded. Members that can't be
+ * granted access (non-`8:orgid` identities, refused grants) become warnings;
+ * the files are still attached for everyone else.
  */
 
 import { httpRequest } from '../utils/http.js';
 import { CHATSVC_API, getSkypeAuthHeaders } from '../utils/api-config.js';
 import { requireGraphTokenAsync, requireMessageAuthWithConfig } from '../utils/auth-guards.js';
 import { openLocalUpload, parseUploadRoots, type LocalUploadFile } from '../utils/local-files.js';
-import { extractOneOnOneMemberIds } from './chatsvc-messaging.js';
+import { extractOneOnOneMemberIds, isChannelThread } from './chatsvc-messaging.js';
 import { uploadChatFile, grantReadAccess, type UploadedDriveItem } from './graph-upload-api.js';
 import { type Result, ok, err } from '../types/result.js';
 import { type McpError, ErrorCode, createError } from '../types/errors.js';
 import type { RawThreadResponse } from '../types/api-responses.js';
-import { MAX_MESSAGE_ATTACHMENTS, MRI_ORGID_PREFIX, SELF_CHAT_ID, TEAMS_CHAT_FILES_FOLDER, UPLOAD_ROOTS_ENV } from '../constants.js';
+import type { ChatFileEntry } from '../types/teams.js';
+import {
+  MAX_MESSAGE_ATTACHMENTS,
+  MRI_BOT_PREFIX,
+  MRI_ORGID_PREFIX,
+  SELF_CHAT_ID,
+  TEAMS_CHAT_FILES_FOLDER,
+  UPLOAD_ROOTS_ENV,
+} from '../constants.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -38,50 +49,6 @@ import { MAX_MESSAGE_ATTACHMENTS, MRI_ORGID_PREFIX, SELF_CHAT_ID, TEAMS_CHAT_FIL
 export interface AttachmentRequest {
   /** Absolute path on the machine running the server. */
   path: string;
-}
-
-/**
- * One entry of a chatsvc message's `properties.files` (sent JSON-encoded), in
- * the shape the Teams web client produces for a OneDrive chat file.
- */
-export interface ChatFileEntry {
-  '@type': 'http://schema.skype.com/File';
-  version: 2;
-  id: string;
-  itemid: string;
-  fileName: string;
-  fileType: string;
-  title: string;
-  type: string;
-  state: 'active';
-  baseUrl: string;
-  objectUrl: string;
-  fileInfo: {
-    itemId: null;
-    fileUrl: string;
-    siteUrl: string;
-    serverRelativeUrl: string;
-    shareUrl: null;
-    shareId: null;
-  };
-  fileChicletState: { serviceName: 'p2p'; state: 'active' };
-  /** Who may open the file: the specific people it was shared with. */
-  permissionScope: typeof FILE_PERMISSION_SCOPE;
-  sharepointIds: {
-    listId: string | null;
-    listItemUniqueId: string;
-    siteId: string | null;
-    siteUrl: string;
-    webId: string | null;
-  };
-  chicletBreadcrumbs: null;
-  providerData: string;
-  botFileProperties: Record<string, never>;
-  isUploadError: null;
-  progressComplete: null;
-  filePreview: { previewUrl: string; previewHeight: number; previewWidth: number };
-  publication: null;
-  site: null;
 }
 
 /** An uploaded attachment, as reported back to the caller. */
@@ -101,26 +68,13 @@ export interface UploadedAttachment {
 export interface PreparedAttachments {
   files: ChatFileEntry[];
   uploaded: UploadedAttachment[];
-  /** Partial failures (members without access, unknown roster). */
+  /** Partial failures: members who could not be given access. */
   warnings: string[];
-}
-
-/** An error that happened after some files were already uploaded. */
-export interface AttachmentFailure {
-  error: McpError;
-  /** Files uploaded before the failure; they stay in the sender's OneDrive. */
-  uploaded: UploadedAttachment[];
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Conversation classification and roster
 // ─────────────────────────────────────────────────────────────────────────────
-
-/** Teams-web permission scope for files shared with specific chat members. */
-export const FILE_PERMISSION_SCOPE = 'users';
-
-/** chatsvc thread types that are channels or teams. */
-const CHANNEL_THREAD_TYPES = new Set(['topic', 'space']);
 
 /** Where the attachment goes, judged from the conversation ID alone. */
 export type AttachmentTarget =
@@ -167,22 +121,23 @@ async function getRoster(conversationId: string): Promise<Result<Roster>> {
   });
   if (!response.ok) return response;
   const data = response.value.data;
-  const threadType = data.properties?.threadType?.toLowerCase();
-  const productType = data.properties?.productThreadType ?? '';
   return ok({
     members: (data.members ?? []).map(m => m.id).filter((id): id is string => !!id),
-    isChannel: (!!threadType && CHANNEL_THREAD_TYPES.has(threadType)) || productType.includes('Channel') || productType === 'TeamsTeam',
+    isChannel: isChannelThread(data.properties?.productThreadType, data.properties?.threadType?.toLowerCase()),
   });
 }
 
-/** Splits member MRIs into Entra object IDs to grant and identities that can't be granted. */
+/**
+ * Splits member MRIs into Entra object IDs to grant and identities that can't
+ * be granted. Self and bots (which never open files) are left out.
+ */
 export function selectRecipients(members: string[], selfMri: string): { objectIds: string[]; skipped: string[] } {
   const self = selfMri.toLowerCase();
   const objectIds = new Set<string>();
   const skipped: string[] = [];
   for (const mri of members) {
     const lower = mri.toLowerCase();
-    if (lower === self) continue;
+    if (lower === self || lower.startsWith(MRI_BOT_PREFIX)) continue;
     if (lower.startsWith(MRI_ORGID_PREFIX)) objectIds.add(lower.slice(MRI_ORGID_PREFIX.length));
     else skipped.push(mri);
   }
@@ -223,7 +178,8 @@ export function buildChatFileEntry(item: UploadedDriveItem): ChatFileEntry {
       shareId: null,
     },
     fileChicletState: { serviceName: 'p2p', state: 'active' },
-    permissionScope: FILE_PERMISSION_SCOPE,
+    // Shared with specific people (the invite grants), never "anyone with the link".
+    permissionScope: 'users',
     sharepointIds: {
       listId: item.sharepointIds.listId ?? null,
       listItemUniqueId: item.uniqueId,
@@ -246,13 +202,24 @@ export function buildChatFileEntry(item: UploadedDriveItem): ChatFileEntry {
 // Orchestration
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Appends where already-uploaded files are, so none is left as an invisible orphan. */
+/**
+ * For an error after files were uploaded: names where they are, and turns an
+ * auth error into a non-auth one, since the server's auto-login would re-run
+ * the call and upload (and share) every file again.
+ */
 export function withUploadedLocations(error: McpError, uploaded: UploadedAttachment[], context: string): McpError {
   if (uploaded.length === 0) return error;
   const where = uploaded.map(u => `${u.name}: ${u.webUrl}`).join('; ');
+  const message = `${error.message} ${context} Already uploaded to your OneDrive "${TEAMS_CHAT_FILES_FOLDER}" folder (${uploaded.length} file(s)): ${where}`;
+  if (error.code === ErrorCode.AUTH_REQUIRED || error.code === ErrorCode.AUTH_EXPIRED) {
+    return createError(ErrorCode.API_ERROR, message, { retryable: false, suggestions: [
+      'Run teams_login, then resend the message',
+      'The files are already uploaded at the links above: resend them as links, or delete them from OneDrive before resending with attachments',
+    ] });
+  }
   return {
     ...error,
-    message: `${error.message} ${context} Already uploaded to your OneDrive "${TEAMS_CHAT_FILES_FOLDER}" folder (${uploaded.length} file(s)): ${where}`,
+    message,
     suggestions: [...error.suggestions, 'Retrying uploads the files again (renamed); delete the copies listed above from OneDrive if they are not needed'],
   };
 }
@@ -263,53 +230,47 @@ async function closeAll(files: LocalUploadFile[]): Promise<void> {
 
 /**
  * Validates, uploads and shares the attachments for a message to
- * `conversationId`. Nothing is uploaded unless every file and the target are
- * valid. On failure after an upload, the error lists the uploaded files.
+ * `conversationId`. Nothing is uploaded unless the target, its member list
+ * and every file are valid. On failure after an upload, the error lists the
+ * uploaded files.
  */
 export async function prepareChatAttachments(
   conversationId: string,
   attachments: AttachmentRequest[],
-): Promise<Result<PreparedAttachments, AttachmentFailure>> {
-  const fail = (error: McpError, uploaded: UploadedAttachment[] = []) => err<AttachmentFailure>({ error, uploaded });
-
+): Promise<Result<PreparedAttachments>> {
   if (attachments.length > MAX_MESSAGE_ATTACHMENTS) {
-    return fail(createError(ErrorCode.INVALID_INPUT,
+    return err(createError(ErrorCode.INVALID_INPUT,
       `At most ${MAX_MESSAGE_ATTACHMENTS} attachments per message`, { retryable: false }));
   }
   const target = classifyAttachmentTarget(conversationId);
-  if (target.kind === 'channel') return fail(channelError());
+  if (target.kind === 'channel') return err(channelError());
   if (target.kind === 'unsupported') {
-    return fail(createError(ErrorCode.INVALID_INPUT,
+    return err(createError(ErrorCode.INVALID_INPUT,
       `File attachments are only supported in 1:1 chats, group/meeting chats and self-notes (${SELF_CHAT_ID}); ${conversationId} is none of these.`,
       { retryable: false }));
   }
 
   const roots = parseUploadRoots(process.env[UPLOAD_ROOTS_ENV]);
-  if (!roots.ok) return fail(roots.error);
+  if (!roots.ok) return roots;
 
   const authResult = requireMessageAuthWithConfig();
-  if (!authResult.ok) return fail(authResult.error);
+  if (!authResult.ok) return authResult;
   const selfMri = authResult.value.auth.userMri;
 
-  const warnings: string[] = [];
   let members: string[] = [];
   if (target.kind === 'oneOnOne') {
     members = target.memberIds.map(id => `${MRI_ORGID_PREFIX}${id}`);
   } else if (target.kind === 'chat' || target.kind === 'ambiguous') {
     const roster = await getRoster(conversationId);
-    if (roster.ok && roster.value.isChannel) return fail(channelError());
-    if (!roster.ok) {
-      // A legacy @thread.skype ID may be a channel; don't guess.
-      if (target.kind === 'ambiguous') return fail(roster.error);
-      warnings.push(`Could not read the chat's members (${roster.error.message}); the files were not shared with anyone, so other members will have to request access.`);
-    } else {
-      members = roster.value.members;
-    }
+    if (!roster.ok) return roster;
+    if (roster.value.isChannel) return err(channelError());
+    members = roster.value.members;
   }
 
+  const warnings: string[] = [];
   const { objectIds, skipped } = selectRecipients(members, selfMri);
   if (skipped.length > 0) {
-    warnings.push(`Not shared with ${skipped.length} member(s) outside your organisation's directory (${skipped.join(', ')}); they will have to request access to the files.`);
+    warnings.push(`Not shared with ${skipped.length} member(s) that are not accounts in your organisation's directory (${skipped.join(', ')}); they will have to request access to the files.`);
   }
 
   // Validate every file before uploading any.
@@ -317,20 +278,18 @@ export async function prepareChatAttachments(
   try {
     for (const attachment of attachments) {
       const file = await openLocalUpload(attachment.path, { roots: roots.value });
-      if (!file.ok) return fail(file.error);
+      if (!file.ok) return file;
       opened.push(file.value);
     }
 
     const token = await requireGraphTokenAsync();
-    if (!token.ok) return fail(token.error);
+    if (!token.ok) return token;
 
     const files: ChatFileEntry[] = [];
     const uploaded: UploadedAttachment[] = [];
     for (const file of opened) {
       const item = await uploadChatFile(file, token.value);
-      if (!item.ok) {
-        return fail(withUploadedLocations(item.error, uploaded, 'The message was not sent.'), uploaded);
-      }
+      if (!item.ok) return err(withUploadedLocations(item.error, uploaded, 'The message was not sent.'));
       let sharedWith = 0;
       if (objectIds.length > 0) {
         const grant = await grantReadAccess(item.value.id, objectIds, token.value);

@@ -88,11 +88,11 @@ describe('classifyAttachmentTarget', () => {
 });
 
 describe('selectRecipients', () => {
-  it('excludes self (case-insensitively), dedupes, and sets aside non-orgid members', () => {
+  it('excludes self (case-insensitively) and bots, dedupes, and sets aside non-orgid members', () => {
     expect(selectRecipients(
       [`8:orgid:${SELF.toUpperCase()}`, `8:orgid:${BOB}`, `8:orgid:${BOB}`, '8:live:someone', '28:bot-id'],
       `8:orgid:${SELF}`,
-    )).toEqual({ objectIds: [BOB], skipped: ['8:live:someone', '28:bot-id'] });
+    )).toEqual({ objectIds: [BOB], skipped: ['8:live:someone'] });
   });
 });
 
@@ -168,12 +168,21 @@ describe('prepareChatAttachments', () => {
     expect(result.value.uploaded[0].sharedWith).toBe(1);
   });
 
-  it('still attaches when the roster cannot be read, with a warning', async () => {
-    mockHttp.mockResolvedValueOnce(err(createError(ErrorCode.API_ERROR, 'HTTP 500')));
+  it.each([
+    [ErrorCode.API_ERROR, 'HTTP 500'],
+    [ErrorCode.AUTH_EXPIRED, 'HTTP 401'],
+  ])('fails with the roster error (%s) before uploading anything', async (code, message) => {
+    mockHttp.mockResolvedValueOnce(err(createError(code, message)));
     const result = await prepareChatAttachments(GROUP, [{ path: fileA }]);
-    expect(result.ok).toBe(true);
-    if (result.ok) expect(result.value.warnings[0]).toMatch(/Could not read the chat's members/);
-    expect(mockGrant).not.toHaveBeenCalled();
+    // Nothing is uploaded yet, so an auth error may surface as-is (auto-login re-runs safely).
+    expect(result).toMatchObject({ ok: false, error: { code } });
+    expect(mockUpload).not.toHaveBeenCalled();
+  });
+
+  it('does not warn about bots', async () => {
+    mockHttp.mockResolvedValueOnce(roster([`8:orgid:${SELF}`, `8:orgid:${BOB}`, '28:some-bot']));
+    const result = await prepareChatAttachments(GROUP, [{ path: fileA }]);
+    expect(result.ok && result.value.warnings).toEqual([]);
   });
 
   it('does not share self-notes', async () => {
@@ -188,9 +197,8 @@ describe('prepareChatAttachments', () => {
       const result = await prepareChatAttachments(conversationId, paths.map(path => ({ path })));
       expect(result.ok).toBe(false);
       if (!result.ok) {
-        expect(result.error.error.code).toBe(ErrorCode.INVALID_INPUT);
-        expect(result.error.error.message).toMatch(message);
-        expect(result.error.uploaded).toEqual([]);
+        expect(result.error.code).toBe(ErrorCode.INVALID_INPUT);
+        expect(result.error.message).toMatch(message);
       }
       expect(mockUpload).not.toHaveBeenCalled();
     }
@@ -216,6 +224,12 @@ describe('prepareChatAttachments', () => {
       await expectRejected('48:notes', [fileA, join(dir, 'missing.txt')], /Cannot access/);
     });
 
+    it('refuses hidden paths when TEAMS_UPLOAD_ROOTS is unset', async () => {
+      await mkdir(join(dir, '.ssh'));
+      await writeFile(join(dir, '.ssh', 'id_ed25519'), 'key');
+      await expectRejected('48:notes', [join(dir, '.ssh', 'id_ed25519')], /hidden file or directory/);
+    });
+
     it('enforces TEAMS_UPLOAD_ROOTS', async () => {
       const allowed = join(dir, 'allowed');
       await mkdir(allowed);
@@ -228,7 +242,7 @@ describe('prepareChatAttachments', () => {
     vi.mocked(requireGraphTokenAsync).mockResolvedValueOnce(err(createError(ErrorCode.ACCESS_DENIED, 'no graph')));
     const result = await prepareChatAttachments('48:notes', [{ path: fileA }]);
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.error.code).toBe(ErrorCode.ACCESS_DENIED);
+    if (!result.ok) expect(result.error.code).toBe(ErrorCode.ACCESS_DENIED);
     expect(mockUpload).not.toHaveBeenCalled();
   });
 
@@ -241,14 +255,22 @@ describe('prepareChatAttachments', () => {
 
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(result.error.uploaded.map(u => u.name)).toEqual(['a.txt']);
-    expect(result.error.error.message).toContain(driveItem('a.txt').webUrl);
+    expect(result.error.code).toBe(ErrorCode.API_ERROR);
+    expect(result.error.message).toContain(`a.txt: ${driveItem('a.txt').webUrl}`);
   });
 });
 
 describe('withUploadedLocations', () => {
+  const uploaded = [{ path: '/a', name: 'a.txt', size: 1, webUrl: 'https://x.sharepoint.com/a.txt', sharedWith: 0 }];
+
   it('leaves the error unchanged when nothing was uploaded', () => {
-    const error = createError(ErrorCode.API_ERROR, 'boom');
+    const error = createError(ErrorCode.AUTH_EXPIRED, 'boom');
     expect(withUploadedLocations(error, [], 'x')).toBe(error);
+  });
+
+  it('never returns an auth code once files are uploaded', () => {
+    const mapped = withUploadedLocations(createError(ErrorCode.AUTH_REQUIRED, 'HTTP 403'), uploaded, 'Not sent.');
+    expect(mapped.code).toBe(ErrorCode.API_ERROR);
+    expect(mapped.message).toContain('https://x.sharepoint.com/a.txt');
   });
 });

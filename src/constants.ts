@@ -233,6 +233,9 @@ export const ORGID_PREFIX = 'orgid:';
 /** Full MRI prefix for organisation users (8:orgid:). */
 export const MRI_ORGID_PREFIX = `${MRI_TYPE_PREFIX}${ORGID_PREFIX}`;
 
+/** MRI prefix for bots (type 28). */
+export const MRI_BOT_PREFIX = '28:';
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Emoji Data
 // ─────────────────────────────────────────────────────────────────────────────

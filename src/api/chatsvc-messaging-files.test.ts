@@ -4,7 +4,7 @@ import { requireMessageAuthWithConfig } from '../utils/auth-guards.js';
 import { ok } from '../types/result.js';
 import { ErrorCode } from '../types/errors.js';
 import { sendMessage } from './chatsvc-messaging.js';
-import type { ChatFileEntry } from './chat-attachments.js';
+import type { ChatFileEntry } from '../types/teams.js';
 
 vi.mock('../utils/http.js', () => ({ httpRequest: vi.fn() }));
 vi.mock('../utils/auth-guards.js', () => ({
