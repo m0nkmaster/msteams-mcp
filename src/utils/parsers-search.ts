@@ -366,6 +366,24 @@ function parseRecipients(recipients: unknown): string[] | undefined {
   return undefined;
 }
 
+const READ_STATUS_OPERATOR = /(^|[\s(])is:(unread|read)(?=$|[\s)])/gi;
+
+/**
+ * Rewrites Outlook's `is:unread` / `is:read` into the `isread:` property
+ * Substrate filters on. Substrate returns nothing for `is:unread` and treats
+ * `is:read` as the word "read", but `isread:false` / `isread:true` work.
+ * Text inside double quotes is left as it is.
+ */
+export function normalizeEmailQuery(query: string): string {
+  return query
+    .split(/("[^"]*")/)
+    .map((part, index) => index % 2 === 1
+      ? part
+      : part.replace(READ_STATUS_OPERATOR, (_match, lead: string, status: string) =>
+        `${lead}isread:${status.toLowerCase() === 'unread' ? 'false' : 'true'}`))
+    .join('');
+}
+
 /**
  * Parses email search results from the Substrate v2 query API response.
  * 

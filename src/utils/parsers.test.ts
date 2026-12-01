@@ -20,6 +20,7 @@ import {
   parsePeopleResults,
   parseEmailResult,
   parseEmailSearchResults,
+  normalizeEmailQuery,
   parseGraphEmail,
   htmlToEmailText,
   classifyEmailType,
@@ -1553,6 +1554,29 @@ describe('parseEmailSearchResults', () => {
   it('handles malformed EntitySets gracefully', () => {
     const { results } = parseEmailSearchResults([{ ResultSets: [{ Results: [{}] }] }]);
     expect(results).toHaveLength(0);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// normalizeEmailQuery
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('normalizeEmailQuery', () => {
+  type Case = { name: string; query: string; want: string };
+
+  it.each<Case>([
+    { name: 'unread alone', query: 'is:unread', want: 'isread:false' },
+    { name: 'read alone', query: 'is:read', want: 'isread:true' },
+    { name: 'any letter case', query: 'IS:Unread', want: 'isread:false' },
+    { name: 'combined with other operators', query: 'from:a@example.com is:unread hasattachment:true', want: 'from:a@example.com isread:false hasattachment:true' },
+    { name: 'after NOT', query: 'NOT is:read', want: 'NOT isread:true' },
+    { name: 'inside parentheses', query: '(is:unread OR is:read)', want: '(isread:false OR isread:true)' },
+    { name: 'repeated', query: 'is:unread is:unread', want: 'isread:false isread:false' },
+    { name: 'quoted phrase untouched', query: 'subject:"is:unread" is:unread', want: 'subject:"is:unread" isread:false' },
+    { name: 'part of a longer word untouched', query: 'this:unread is:unreadable', want: 'this:unread is:unreadable' },
+    { name: 'no operator', query: 'budget review', want: 'budget review' },
+  ])('$name: "$query"', ({ query, want }) => {
+    expect(normalizeEmailQuery(query)).toBe(want);
   });
 });
 

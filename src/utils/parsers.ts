@@ -34,6 +34,7 @@ export {
   classifyEmailType,
   parseEmailResult,
   parseEmailSearchResults,
+  normalizeEmailQuery,
   parseGraphEmail,
   htmlToEmailText,
 } from './parsers-search.js';
