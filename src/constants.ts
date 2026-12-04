@@ -66,6 +66,40 @@ export const OVERLAY_STEP_PAUSE_MS = 1500;
 export const OVERLAY_COMPLETE_PAUSE_MS = 2000;
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Chat File Attachments (teams_send_message)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Maximum number of files attached to one message. */
+export const MAX_MESSAGE_ATTACHMENTS = 10;
+
+/** Maximum size of one attached file (bytes). */
+export const MAX_ATTACHMENT_SIZE_BYTES = 250 * 1024 * 1024;
+
+/** Files up to this size are uploaded with a single Graph PUT; larger ones use an upload session. */
+export const GRAPH_SIMPLE_UPLOAD_MAX_BYTES = 4 * 1024 * 1024;
+
+/** Graph requires upload-session chunks to be a multiple of 320 KiB (except the last). */
+export const GRAPH_UPLOAD_CHUNK_UNIT_BYTES = 320 * 1024;
+
+/** Upload-session chunk size: 16 x 320 KiB = 5 MiB (Graph recommends 5-10 MiB). */
+export const GRAPH_UPLOAD_CHUNK_BYTES = 16 * GRAPH_UPLOAD_CHUNK_UNIT_BYTES;
+
+/** Timeout for one upload request (a simple PUT or one session chunk). */
+export const GRAPH_UPLOAD_REQUEST_TIMEOUT_MS = 120000;
+
+/** Maximum recipients per Graph driveItem invite request. */
+export const GRAPH_INVITE_BATCH_SIZE = 50;
+
+/** OneDrive folder where Teams keeps files shared in chats. */
+export const TEAMS_CHAT_FILES_FOLDER = 'Microsoft Teams Chat Files';
+
+/**
+ * Environment variable restricting attachment uploads to listed root
+ * directories (separated by the platform path delimiter, `:` or `;`).
+ */
+export const UPLOAD_ROOTS_ENV = 'TEAMS_UPLOAD_ROOTS';
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Session Management
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -198,6 +232,9 @@ export const ORGID_PREFIX = 'orgid:';
 
 /** Full MRI prefix for organisation users (8:orgid:). */
 export const MRI_ORGID_PREFIX = `${MRI_TYPE_PREFIX}${ORGID_PREFIX}`;
+
+/** MRI prefix for bots (type 28). */
+export const MRI_BOT_PREFIX = '28:';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Emoji Data

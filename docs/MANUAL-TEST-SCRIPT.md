@@ -36,7 +36,7 @@ This is a test script for verifying all MCP tools work correctly before release.
 ### Sending Messages
 | Tool | Purpose |
 |------|---------|
-| `teams_send_message` | Send a message with optional @mentions (defaults to self-notes). Use `replyToMessageId` for thread replies |
+| `teams_send_message` | Send a message with optional @mentions (defaults to self-notes). Use `replyToMessageId` for thread replies, `attachments` to attach local files (chats only) |
 | `teams_get_chat` | Get conversation ID for 1:1 chat with a person |
 | `teams_create_group_chat` | Create a new group chat with multiple people (2+ others) |
 
@@ -191,6 +191,37 @@ When reading channel messages with `teams_get_thread`:
 5. Repeat step 4 with the same outputPath → must fail (never overwrites)
 ```
 
+### Send a message with file attachments
+```
+Prepare: a small file (e.g. /tmp/mcp-test/small.txt, a few KB) and a large one over 4 MiB
+(e.g. `head -c 12000000 /dev/urandom > /tmp/mcp-test/large.bin`), so both the single-PUT and
+the chunked upload-session paths run.
+
+1. teams_send_message content="Attachment test" attachments=[{"path":"/tmp/mcp-test/small.txt"},{"path":"/tmp/mcp-test/large.bin"}]
+   → defaults to self-notes; result has attachments[] with name, size, webUrl, sharedWith=0
+2. Open self-notes in Teams → both files show as file chiclets and open/download correctly
+3. Repeat step 1 → second copies are renamed by OneDrive (e.g. "small 1.txt"), not overwritten
+4. teams_get_chat userId="<a colleague's email>" → 1:1 conversationId
+   (only with the user's confirmation; or use a test account)
+5. teams_send_message conversationId="<1:1 id>" content="File for you" attachments=[{"path":"/tmp/mcp-test/small.txt"}]
+   → sharedWith=1; the colleague can open the file without requesting access
+   → in OneDrive, Manage access on the file lists only that colleague (read), not "Anyone with the link"
+6. In a group chat that includes a guest or external (federated) member: send a file
+   → result has warnings[] naming the members who could not be given access; others can open it
+7. Rejections (nothing may be uploaded; check the OneDrive folder):
+   - conversationId="19:...@thread.tacv2" (a channel) → INVALID_INPUT, channels not supported
+   - scheduleAt="<future time>" with attachments → INVALID_INPUT
+   - attachments=[{"path":"relative.txt"}], a directory, or /dev/null → INVALID_INPUT
+   - 11 attachments → schema validation error
+   - a file under a hidden directory (e.g. ~/.config/x.txt) with TEAMS_UPLOAD_ROOTS unset → INVALID_INPUT (hidden path)
+8. Restart the server with TEAMS_UPLOAD_ROOTS=/tmp/mcp-test:
+   - a file in /tmp/mcp-test → accepted
+   - a file elsewhere, or a symlink in /tmp/mcp-test pointing outside it → INVALID_INPUT naming TEAMS_UPLOAD_ROOTS
+9. Delete the test messages (teams_delete_message) and the uploaded copies from OneDrive
+   ("Microsoft Teams Chat Files")
+CLI: npm run cli -- send "Attachment test" --attachments '[{"path":"/tmp/mcp-test/small.txt"}]'
+```
+
 ### Search emails
 ```
 1. teams_search_email query="from:sarah@company.com" → search emails from a person
@@ -249,6 +280,7 @@ Only confirm `submit`/`unsubmit` against a test assignment you own: they change 
 | Save message | Only works on root messages, not thread replies |
 | Unread on channels | May fail ACL check; works reliably for chats/meetings |
 | Token expiry | Tokens last ~1 hour; call `teams_login` to refresh |
+| File attachments | Chats and self-notes only (not channels, not scheduled messages); members outside the organisation's directory are not shared with automatically (reported as warnings) |
 | Assignments | Education tenants only; failures never affect other tools. Submit/unsubmit change real schoolwork: re-submitting records a new hand-in date |
 
 ---

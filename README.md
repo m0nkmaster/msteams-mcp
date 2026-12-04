@@ -106,6 +106,14 @@ npx playwright install firefox
 
 `TEAMS_BROWSER` also accepts `chrome` and `msedge`.
 
+`teams_send_message` can attach files from the machine the server runs on. To limit which files it may read and upload, set `TEAMS_UPLOAD_ROOTS` to one or more absolute directories, separated by `:` (`;` on Windows). A file is then accepted only when its real path, with symlinks resolved, is inside one of them. Unset, any regular file the server process can read is allowed, except paths with a hidden file or directory in them (`~/.ssh`, `~/.aws`, `~/.config`, `.env`). The server's own login data is never sent, with or without roots. The hidden-path rule does not cover credential stores in ordinary folders, such as `AppData` on Windows or `~/Library/Keychains` on macOS, so set roots there.
+
+**Security note:** the model chooses which files to attach, and text in a Teams message, email or file it reads could try to talk it into sending something private. Set `TEAMS_UPLOAD_ROOTS` to a folder meant for sharing if your MCP client approves tool calls automatically.
+
+```json
+"env": { "TEAMS_UPLOAD_ROOTS": "/Users/me/Documents/share:/Users/me/Downloads" }
+```
+
 ### CLI
 
 The same functionality is also available as a standalone command-line tool, `msteams`. This is useful when you want Teams from a shell or script instead of an MCP client.
@@ -152,7 +160,7 @@ See [CLI Usage](#cli-usage) for commands, or run `msteams` for the command list.
 
 | Tool                   | Description                                                                                                                                                                                                           |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `teams_send_message`   | Send a message (default: self-chat/notes). `replyToMessageId` for thread replies, `subject` for a new channel thread, `scheduleAt` to schedule, `contentType` (`auto`/`text`/`html`/`markdown`) to control formatting |
+| `teams_send_message`   | Send a message (default: self-chat/notes). `replyToMessageId` for thread replies, `subject` for a new channel thread, `scheduleAt` to schedule, `contentType` (`auto`/`text`/`html`/`markdown`) to control formatting, `attachments` to attach local files (chats only) |
 | `teams_wait_for_reply` | Block until a new message arrives (server-side poll, capped ~110s); idempotent `after`/`nextAfter` cursor - pair with `teams_send_message`                                                                            |
 | `teams_edit_message`   | Edit one of your own messages (`contentType` supported)                                                                                                                                                               |
 | `teams_delete_message` | Delete one of your own messages (soft delete)                                                                                                                                                                         |
@@ -230,6 +238,8 @@ See [CLI Usage](#cli-usage) for commands, or run `msteams` for the command list.
 `teams_get_shared_files` returns both files (name, extension, URL, size) and links (URL, title), along with who shared each item. Works for channels, group chats, 1:1 chats, and meeting chats.
 
 `teams_download_file` takes a file's `webUrl` from `teams_get_shared_files`, or an attachment's `fileUrl` from `teams_get_assignment`. It downloads through Microsoft Graph using the Teams client's own access, so no extra sign-in is needed. Files stream straight to disk, never overwrite an existing file, and are removed if the download fails part-way. Links and Microsoft Forms aren't files and can't be downloaded.
+
+To send files, pass `attachments` (absolute local paths, up to 10 files of up to 250 MiB each) to `teams_send_message`. As Teams does, each file is uploaded to your OneDrive "Microsoft Teams Chat Files" folder (large files in chunks; a name clash gets a renamed copy), shared read-only with the other chat members in your organisation (no email is sent), and attached to the message. This works in 1:1 chats, group and meeting chats, and self-notes. It does not work in channels, whose files live in the team's SharePoint site. Members outside your organisation's directory can't be shared with automatically; the result lists them as warnings. If the message fails to send after an upload, the error gives each uploaded file's OneDrive link. Use `TEAMS_UPLOAD_ROOTS` (see [From Source](#from-source-alternative), next to `TEAMS_BROWSER`) to restrict which local files can be sent.
 
 ### Assignments (education tenants only)
 
@@ -331,6 +341,7 @@ msteams email "from:sarah@company.com"
 # Send a message (default: your own self-chat, 48:notes)
 msteams send "Hello from Teams MCP!"
 msteams send "Message" --to "conversation-id"
+msteams send "Report attached" --to "conversation-id" --attachments '[{"path":"/abs/path/report.pdf"}]'
 
 # People, contacts, favourites, activity, unread
 msteams people "john smith"
@@ -372,6 +383,7 @@ npm run cli -- send "Hi" --to "conversation-id"
 - **Token expiry** - Tokens expire after ~1 hour; headless refresh is attempted or run `teams_login` again when needed
 - **Undocumented APIs** - Uses Microsoft's internal APIs which may change without notice
 - **Search limitations** - Full-text search only; thread replies not matching search terms won't appear (but LLM will likely use `teams_get_thread` for full context)
+- **File attachments** - 1:1, group and meeting chats and self-notes only (not channels or scheduled messages); members outside your organisation's directory are not given access automatically and are listed as warnings
 - **Assignments** - Education tenants only. Turn-in and undo turn-in act on your real account; handing in again records a new hand-in date that your teacher sees
 
 

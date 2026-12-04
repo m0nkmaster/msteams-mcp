@@ -117,3 +117,47 @@ export interface EmailDetail {
   /** Non-inline attachments (metadata only; use the email's webLink to download). */
   attachments?: { name: string; contentType?: string; size?: number }[];
 }
+
+/**
+ * One entry of a chatsvc message's `properties.files` (sent JSON-encoded), in
+ * the shape the Teams web client produces for a OneDrive chat file.
+ */
+export interface ChatFileEntry {
+  '@type': 'http://schema.skype.com/File';
+  version: 2;
+  id: string;
+  itemid: string;
+  fileName: string;
+  fileType: string;
+  title: string;
+  type: string;
+  state: 'active';
+  baseUrl: string;
+  objectUrl: string;
+  fileInfo: {
+    itemId: null;
+    fileUrl: string;
+    siteUrl: string;
+    serverRelativeUrl: string;
+    shareUrl: null;
+    shareId: null;
+  };
+  fileChicletState: { serviceName: 'p2p'; state: 'active' };
+  /** Who may open the file: `users` = the specific people it was shared with. */
+  permissionScope: 'users';
+  sharepointIds: {
+    listId: string | null;
+    listItemUniqueId: string;
+    siteId: string | null;
+    siteUrl: string;
+    webId: string | null;
+  };
+  chicletBreadcrumbs: null;
+  providerData: string;
+  botFileProperties: Record<string, never>;
+  isUploadError: null;
+  progressComplete: null;
+  filePreview: { previewUrl: string; previewHeight: number; previewWidth: number };
+  publication: null;
+  site: null;
+}
