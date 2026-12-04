@@ -22,12 +22,6 @@ export interface ActivityCursorState {
   at: number;
 }
 
-/** A message a cursor batch actually returned. */
-export interface CursorEventRef {
-  conversationId: string;
-  messageId: string;
-}
-
 /** Encodes an activity cursor as opaque base64url. */
 export function encodeActivityCursor(state: ActivityCursorState): string {
   return Buffer.from(
@@ -76,49 +70,29 @@ export function newestScanCursorMs(cursor: NewMessagesCursor): number {
 }
 
 /**
- * Advances one conversation's watermark to an event's message ID.
+ * Builds the cursor for a batch cut short by `maxEvents`.
  *
- * Push streams attach a cursor to every event. Only the event's own
- * conversation moves, so reconnecting from a mid-batch cursor may replay other
- * conversations (deduplicated by `eventId`) but never skips them.
+ * The returned conversations take the scan's own state for them, including any
+ * older pages still to fetch (`pending`). Everything else stays at `before`
+ * and is scanned again, so nothing withheld is skipped.
  */
-export function advanceScanCursor(
-  cursor: string,
-  conversationId: string,
-  messageId: string
+export function cutScanBatch(
+  before: string,
+  after: string,
+  returned: ReadonlySet<string>
 ): string {
-  const state = decodeNewMessagesCursor(cursor);
-  const next = Number(messageId);
-  if (!state || !Number.isFinite(next) || next <= 0) return cursor;
+  const state = decodeNewMessagesCursor(before);
+  const next = decodeNewMessagesCursor(after);
+  if (!state || !next) return before;
 
-  const current = Number(state.chats[conversationId] ?? 0);
-  if (!Number.isFinite(current) || next > current) {
-    state.chats[conversationId] = String(next);
+  const pending = { ...state.pending };
+  for (const conversationId of returned) {
+    const mark = next.chats[conversationId];
+    if (mark !== undefined) state.chats[conversationId] = mark;
+    const backlog = next.pending?.[conversationId];
+    if (backlog) pending[conversationId] = backlog;
+    else delete pending[conversationId];
   }
-  return encodeNewMessagesCursor(state);
-}
-
-/**
- * Builds the cursor for a batch that was cut short by `maxEvents`.
- *
- * Only conversations whose events were returned advance; withheld events stay
- * after their conversation's watermark and arrive on the next poll. The poll
- * floor is left alone so conversations not in the batch are not skipped.
- */
-export function truncateScanBatch(
-  cursor: string,
-  returned: readonly CursorEventRef[]
-): string {
-  const state = decodeNewMessagesCursor(cursor);
-  if (!state) return cursor;
-
-  for (const event of returned) {
-    const next = Number(event.messageId);
-    if (!Number.isFinite(next) || next <= 0) continue;
-    const current = Number(state.chats[event.conversationId] ?? 0);
-    if (!Number.isFinite(current) || next > current) {
-      state.chats[event.conversationId] = String(next);
-    }
-  }
+  state.pending = Object.keys(pending).length ? pending : undefined;
   return encodeNewMessagesCursor(state);
 }

@@ -27,7 +27,7 @@ import {
   MESSAGE_NEW_EVENT,
   REPLY_EVENT,
 } from './event-types.js';
-import { advanceScanCursor, decodeActivityCursor, encodeActivityCursor } from './cursor.js';
+import { decodeActivityCursor, encodeActivityCursor } from './cursor.js';
 import { EventsService, clampHeartbeatMs, sleepUnlessAborted } from './service.js';
 
 const NOW = Date.parse('2026-01-01T12:00:00.000Z');
@@ -201,25 +201,51 @@ describe('poll: teams.message.new', () => {
     expect(result.events).toHaveLength(1);
   });
 
-  it('cuts a batch at maxEvents and resumes without losing the rest', async () => {
-    const fetchNewMessages = vi.fn(async () => ok(scan([
+  it('cuts a batch at maxEvents by whole conversations, keeping older pages to fetch', async () => {
+    // Chat a has more new messages than one page: the scan returned its newest
+    // page and noted the older page still to fetch.
+    const nextAfter = encodeNewMessagesCursor({
+      version: 1,
+      since: NOW,
+      chats: { '19:a@thread.v2': String(NOW - 60_000), '19:b@thread.v2': String(NOW - 10_000) },
+      pending: { '19:a@thread.v2': { older: 'a-page-2', through: NOW - 15_000 } },
+    });
+    const fetchNewMessages = vi.fn(async (_options?: GetNewMessagesOptions) => ok(scan([
       item({ messageId: String(NOW - 20_000), conversationId: '19:a@thread.v2' }),
+      item({ messageId: String(NOW - 15_000), conversationId: '19:a@thread.v2' }),
       item({ messageId: String(NOW - 10_000), conversationId: '19:b@thread.v2' }),
-    ])));
+    ], { nextAfter })));
     const service = new EventsService(config(), { fetchNewMessages, now: () => NOW });
 
     const result = await service.poll({
       name: MESSAGE_NEW_EVENT,
       cursor: SCAN_CURSOR,
-      maxEvents: 1,
+      maxEvents: 2,
     });
 
-    expect(result.events.map(e => e.data.conversationId)).toEqual(['19:a@thread.v2']);
+    // A chat's page never exceeds the batch.
+    expect(fetchNewMessages).toHaveBeenCalledWith(expect.objectContaining({ limitPerChat: 2 }));
+    expect(result.events.map(e => e.data.conversationId)).toEqual(['19:a@thread.v2', '19:a@thread.v2']);
     expect(result.hasMore).toBe(true);
     const cursor = decodeNewMessagesCursor(result.cursor);
     expect(cursor?.since).toBe(NOW - 60_000);
-    expect(cursor?.chats['19:a@thread.v2']).toBe(String(NOW - 20_000));
+    expect(cursor?.chats['19:a@thread.v2']).toBe(String(NOW - 60_000));
+    expect(cursor?.pending).toEqual({ '19:a@thread.v2': { older: 'a-page-2', through: NOW - 15_000 } });
     expect(cursor?.chats['19:b@thread.v2']).toBeUndefined();
+  });
+
+  it('returns a whole conversation even when it alone exceeds maxEvents', async () => {
+    const fetchNewMessages = vi.fn(async () => ok(scan([
+      item({ messageId: '1', conversationId: '19:a@thread.v2' }),
+      item({ messageId: '2', conversationId: '19:a@thread.v2' }),
+      item({ messageId: '3', conversationId: '19:b@thread.v2' }),
+    ])));
+    const service = new EventsService(config(), { fetchNewMessages, now: () => NOW });
+
+    const result = await service.poll({ name: MESSAGE_NEW_EVENT, cursor: SCAN_CURSOR, maxEvents: 1 });
+
+    expect(result.events.map(e => e.data.messageId)).toEqual(['1', '2']);
+    expect(result.hasMore).toBe(true);
   });
 
   it('backs off without failing the call on a throttled upstream', async () => {
@@ -235,12 +261,28 @@ describe('poll: teams.message.new', () => {
     expect(result.nextPollMs).toBe(120_000);
   });
 
-  it('surfaces an authentication failure so the client can re-login', async () => {
+  it('refreshes expired tokens and retries once', async () => {
+    const fetchNewMessages = vi.fn()
+      .mockResolvedValueOnce(err(createError(ErrorCode.AUTH_EXPIRED, 'expired')))
+      .mockResolvedValueOnce(ok(scan([item()])));
+    const refreshAuth = vi.fn(async () => ok(undefined));
+    const service = new EventsService(config(), { fetchNewMessages, refreshAuth, now: () => NOW });
+
+    const result = await service.poll({ name: MESSAGE_NEW_EVENT, cursor: SCAN_CURSOR });
+
+    expect(refreshAuth).toHaveBeenCalledTimes(1);
+    expect(fetchNewMessages).toHaveBeenCalledTimes(2);
+    expect(result.events).toHaveLength(1);
+  });
+
+  it('surfaces an authentication failure when the refresh fails', async () => {
     const fetchNewMessages = vi.fn(async () => err(createError(ErrorCode.AUTH_EXPIRED, 'expired')));
-    const service = new EventsService(config(), { fetchNewMessages, now: () => NOW });
+    const refreshAuth = vi.fn(async () => err(createError(ErrorCode.AUTH_REQUIRED, 'sign in')));
+    const service = new EventsService(config(), { fetchNewMessages, refreshAuth, now: () => NOW });
 
     await expect(service.poll({ name: MESSAGE_NEW_EVENT, cursor: SCAN_CURSOR }))
       .rejects.toMatchObject({ message: expect.stringContaining('authentication failed') });
+    expect(fetchNewMessages).toHaveBeenCalledTimes(1);
   });
 
   it('restarts from now with truncated=true when the cursor is older than maxAgeMs', async () => {
@@ -342,6 +384,19 @@ describe('poll: teams.mention and teams.reply', () => {
     expect(result.events[0].name).toBe(REPLY_EVENT);
   });
 
+  it('delivers activity oldest first', async () => {
+    // The feed lists newest first.
+    const fetchActivity = vi.fn(async () => ok(activityPage([
+      activity({ id: '2', timestamp: '2026-01-01T11:59:30.000Z' }),
+      activity({ id: '1', timestamp: '2026-01-01T11:59:00.000Z' }),
+    ])));
+    const service = new EventsService(config(), { fetchActivity, now: () => NOW });
+
+    const result = await service.poll({ name: MENTION_EVENT, cursor: ACTIVITY_CURSOR });
+
+    expect(result.events.map(e => e.data.messageId)).toEqual(['1', '2']);
+  });
+
   it('keeps the batch-start cursor on events so a reconnect can replay them', async () => {
     const fetchActivity = vi.fn(async () => ok(activityPage([activity()])));
     const service = new EventsService(config(), { fetchActivity, now: () => NOW });
@@ -403,7 +458,7 @@ describe('poll: teams.mention and teams.reply', () => {
 });
 
 describe('stream: teams.message.new', () => {
-  it('confirms the subscription, pushes events and advances a per-event cursor', async () => {
+  it('confirms the subscription and pushes events with the batch-start cursor', async () => {
     const controller = new AbortController();
     const fetchNewMessages = vi.fn(async () => ok(scan([item()])));
     const service = new EventsService(config(), {
@@ -438,9 +493,9 @@ describe('stream: teams.message.new', () => {
       eventId: '19:chat@thread.v2:100',
       _meta: { 'io.modelcontextprotocol/subscriptionId': 7 },
     });
-    const cursor = decodeNewMessagesCursor(event?.params.cursor as string);
-    expect(cursor?.chats['19:chat@thread.v2']).toBe('100');
-    expect(cursor?.chats['19:other@thread.v2']).toBe(String(NOW - 30_000));
+    // The batch start: a reconnect replays the batch rather than dropping
+    // older pages the scan still has to fetch.
+    expect(event?.params.cursor).toBe(SCAN_CURSOR);
 
     expect(result).toEqual({
       resultType: 'complete',
@@ -526,6 +581,39 @@ describe('stream: teams.message.new', () => {
 
     expect(fetchNewMessages).toHaveBeenCalledTimes(1);
     expect(sleeps).toEqual([30_000]);
+  });
+
+  it('keeps heartbeating while it backs off after an upstream failure', async () => {
+    const controller = new AbortController();
+    const fetchNewMessages = vi.fn(async () => err(createError(ErrorCode.RATE_LIMITED, 'slow down', {
+      retryAfterMs: 300_000,
+    })));
+    const sleeps: number[] = [];
+    const service = new EventsService(config(), {
+      fetchNewMessages,
+      now: () => NOW,
+      sleep: async ms => { sleeps.push(ms); },
+    });
+    const notifications: Array<{ method: string; params: Record<string, unknown> }> = [];
+
+    await service.stream(
+      { name: MESSAGE_NEW_EVENT, cursor: SCAN_CURSOR, heartbeatMs: 30_000 },
+      9,
+      async (method, params) => {
+        notifications.push({ method, params });
+        if (method === 'notifications/events/heartbeat') controller.abort();
+      },
+      controller.signal
+    );
+
+    expect(fetchNewMessages).toHaveBeenCalledTimes(1);
+    expect(sleeps).toEqual([30_000]);
+    expect(notifications.map(n => n.method)).toEqual([
+      'notifications/events/active',
+      'notifications/events/error',
+      'notifications/events/heartbeat',
+    ]);
+    expect(notifications[2].params.cursor).toBe(SCAN_CURSOR);
   });
 
   it('sends heartbeats while the stream is quiet', async () => {
@@ -652,13 +740,6 @@ describe('stream: teams.mention and teams.reply', () => {
 });
 
 describe('cursor helpers', () => {
-  it('advances only the event conversation watermark', () => {
-    const next = advanceScanCursor(SCAN_CURSOR, '19:chat@thread.v2', String(NOW));
-    const decoded = decodeNewMessagesCursor(next);
-    expect(decoded?.chats['19:chat@thread.v2']).toBe(String(NOW));
-    expect(decoded?.chats['19:other@thread.v2']).toBe(String(NOW - 30_000));
-  });
-
   it('clamps heartbeat suggestions', () => {
     expect(clampHeartbeatMs(undefined)).toBe(30_000);
     expect(clampHeartbeatMs(1)).toBe(5_000);

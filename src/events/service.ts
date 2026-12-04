@@ -18,9 +18,12 @@ import {
   decodeNewMessagesCursor,
   getNewMessages,
   type GetNewMessagesOptions,
+  type NewMessageItem,
 } from '../api/chatsvc-new-messages.js';
 import { getActivityFeed, type ActivityItem } from '../api/chatsvc-activity.js';
+import { refreshTokensViaBrowser } from '../auth/token-refresh.js';
 import { ErrorCode } from '../types/errors.js';
+import type { Result } from '../types/result.js';
 import * as log from '../utils/logger.js';
 import { clampInt } from '../utils/numbers.js';
 import {
@@ -39,12 +42,11 @@ import {
 } from '../constants.js';
 import type { EventsConfig } from './config.js';
 import {
-  advanceScanCursor,
   createScanCursor,
+  cutScanBatch,
   decodeActivityCursor,
   encodeActivityCursor,
   newestScanCursorMs,
-  truncateScanBatch,
   type ActivityCursorState,
 } from './cursor.js';
 import {
@@ -107,6 +109,8 @@ export interface EventsServiceDeps {
   fetchActivity?: typeof getActivityFeed;
   now?: () => number;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  /** Refreshes Teams tokens after an auth failure (default: HTTP, then headless SSO). */
+  refreshAuth?: () => Promise<Result<void>>;
 }
 
 /** Resolves after `ms`, or immediately when the signal aborts. */
@@ -123,17 +127,62 @@ export function sleepUnlessAborted(ms: number, signal: AbortSignal): Promise<voi
   });
 }
 
-/** Clamps a client's heartbeat suggestion into the server's bounds. */
+/** Clamps a client's heartbeat suggestion into the server's bounds (the request schema rejects non-positive values). */
 export function clampHeartbeatMs(value: number | undefined): number {
-  if (value !== undefined && (!Number.isFinite(value) || value <= 0)) {
-    return DEFAULT_EVENTS_HEARTBEAT_MS;
-  }
   return clampInt(value, DEFAULT_EVENTS_HEARTBEAT_MS, MIN_EVENTS_HEARTBEAT_MS, MAX_EVENTS_HEARTBEAT_MS);
 }
 
 /** Returns true for auth failures that no amount of backoff will fix. */
 function isAuthError(code: ErrorCode): boolean {
   return code === ErrorCode.AUTH_REQUIRED || code === ErrorCode.AUTH_EXPIRED;
+}
+
+/**
+ * Retries a Teams call once after refreshing tokens. Events bypass the
+ * tool-call handler's auto-login, so without this an expired token would stop
+ * every subscription until some tool call happened to refresh it.
+ */
+function withAuthRefresh<Args extends unknown[], T>(
+  fetch: (...args: Args) => Promise<Result<T>>,
+  refresh: () => Promise<Result<void>>
+): (...args: Args) => Promise<Result<T>> {
+  return async (...args) => {
+    const result = await fetch(...args);
+    if (result.ok || !isAuthError(result.error.code)) return result;
+    log.warn('events', `Teams returned ${result.error.code}; refreshing tokens and retrying`);
+    return (await refresh()).ok ? fetch(...args) : result;
+  };
+}
+
+/** The error for a cursor this server did not issue (or for another event). */
+function foreignCursorError(): McpError {
+  return new McpError(
+    JsonRpcErrorCode.InvalidParams,
+    "'cursor' is not a cursor this server issued. Omit it to start from now."
+  );
+}
+
+/**
+ * Picks the conversations a `maxEvents`-limited batch returns, oldest message
+ * first. A conversation is returned whole or not at all, because its cursor
+ * state covers all its messages; the first always fits.
+ */
+export function takeWholeConversations(
+  items: readonly NewMessageItem[],
+  maxEvents: number
+): Set<string> {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    counts.set(item.conversationId, (counts.get(item.conversationId) ?? 0) + 1);
+  }
+  const taken = new Set<string>();
+  let total = 0;
+  for (const [conversationId, count] of counts) {
+    if (total > 0 && total + count > maxEvents) break;
+    taken.add(conversationId);
+    total += count;
+  }
+  return taken;
 }
 
 /** Teams event source shared by poll requests and push streams. */
@@ -150,8 +199,9 @@ export class EventsService {
     private readonly config: EventsConfig,
     deps: EventsServiceDeps = {}
   ) {
-    this.fetchNewMessages = deps.fetchNewMessages ?? getNewMessages;
-    this.fetchActivity = deps.fetchActivity ?? getActivityFeed;
+    const refresh = deps.refreshAuth ?? refreshTokensViaBrowser;
+    this.fetchNewMessages = withAuthRefresh(deps.fetchNewMessages ?? getNewMessages, refresh);
+    this.fetchActivity = withAuthRefresh(deps.fetchActivity ?? getActivityFeed, refresh);
     this.now = deps.now ?? (() => Date.now());
     this.sleep = deps.sleep ?? sleepUnlessAborted;
   }
@@ -223,19 +273,17 @@ export class EventsService {
     params: PollParams
   ): Promise<PollResult> {
     const prepared = this.prepareScanCursor(params.cursor, params.maxAgeMs);
-
     if (prepared.bootstrapped) {
-      return {
-        resultType: 'complete',
-        events: [],
-        cursor: prepared.cursor,
-        truncated: prepared.truncated,
-        hasMore: false,
-        nextPollMs: this.nextPollMs(),
-      };
+      return this.emptyPoll(prepared.cursor, prepared.truncated);
     }
 
-    const result = await this.fetchNewMessages(this.scanOptions(subscription, prepared.cursor));
+    const maxEvents = clampInt(params.maxEvents, DEFAULT_EVENTS_MAX_EVENTS, 1, MAX_EVENTS_PER_POLL);
+    // One conversation's page must fit in a batch, since batches are cut by whole conversations.
+    const result = await this.fetchNewMessages(this.scanOptions(
+      subscription,
+      prepared.cursor,
+      Math.min(DEFAULT_NEW_MESSAGES_PER_CHAT, maxEvents)
+    ));
 
     if (!result.ok) {
       this.recordFailure(result.error.retryAfterMs);
@@ -246,36 +294,24 @@ export class EventsService {
           `Teams authentication failed while polling events: ${result.error.message}`
         );
       }
-      return {
-        resultType: 'complete',
-        events: [],
-        cursor: prepared.cursor,
-        truncated: false,
-        hasMore: false,
-        nextPollMs: this.nextPollMs(),
-      };
+      return this.emptyPoll(prepared.cursor, false);
     }
 
     this.recordSuccess();
     this.warnAboutScanErrors(result.value.errors);
 
     const matching = result.value.items.filter(item => matchesScanSubscription(subscription, item));
-    const maxEvents = clampInt(
-      params.maxEvents,
-      DEFAULT_EVENTS_MAX_EVENTS,
-      1,
-      MAX_EVENTS_PER_POLL
-    );
-    const returned = matching.slice(0, maxEvents);
-    const withheld = matching.length > returned.length;
+    const returnedIds = takeWholeConversations(matching, maxEvents);
+    const returned = matching.filter(item => returnedIds.has(item.conversationId));
+    const withheld = returned.length < matching.length;
 
     return {
       resultType: 'complete',
       events: returned.map(item => newMessageToOccurrence(item)),
-      // A cut batch resumes after the last returned message. Otherwise the
+      // A cut batch moves only the returned conversations on. Otherwise the
       // scan's cursor already points past everything it covered.
       cursor: withheld
-        ? truncateScanBatch(prepared.cursor, returned)
+        ? cutScanBatch(prepared.cursor, result.value.nextAfter, returnedIds)
         : result.value.nextAfter,
       // Per-conversation failures mean events from those conversations were
       // skipped; a full page does not (its cursor resumes there).
@@ -304,6 +340,10 @@ export class EventsService {
       _meta: meta,
     });
     let lastActivity = this.now();
+    const heartbeat = async (): Promise<void> => {
+      await this.sendHeartbeat(notify, cursor, meta);
+      lastActivity = this.now();
+    };
 
     while (!signal.aborted) {
       const result = await this.fetchNewMessages(this.scanOptions(subscription, cursor));
@@ -315,7 +355,9 @@ export class EventsService {
           error: { code: JsonRpcErrorCode.InternalError, message: result.error.message },
           _meta: meta,
         });
-        await this.sleep(this.nextPollMs(), signal);
+        // Keep heartbeating through the backoff so the client does not
+        // reconnect and poll Teams again straight away.
+        await this.waitForNextPoll(this.nextPollMs(), heartbeatMs, heartbeat, signal);
         continue;
       }
 
@@ -324,11 +366,13 @@ export class EventsService {
         await this.notifyScanErrors(notify, result.value.errors, meta);
       }
 
+      // Events carry the batch-start cursor: the scan's own cursor tracks
+      // older pages still to fetch, which a per-event cursor would drop.
+      // Reconnecting mid-batch replays it (deduplicated by eventId).
       for (const item of result.value.items) {
         if (signal.aborted) break;
         if (!matchesScanSubscription(subscription, item)) continue;
 
-        cursor = advanceScanCursor(cursor, item.conversationId, item.messageId);
         await notify('notifications/events/event', {
           ...newMessageToOccurrence(item, cursor),
           _meta: meta,
@@ -340,14 +384,10 @@ export class EventsService {
       if (signal.aborted) break;
 
       if (this.now() - lastActivity >= heartbeatMs) {
-        await this.sendHeartbeat(notify, cursor, meta);
-        lastActivity = this.now();
+        await heartbeat();
       }
 
-      await this.waitForNextPoll(this.nextPollMs(), heartbeatMs, async () => {
-        await this.sendHeartbeat(notify, cursor, meta);
-        lastActivity = this.now();
-      }, signal);
+      await this.waitForNextPoll(this.nextPollMs(), heartbeatMs, heartbeat, signal);
     }
   }
 
@@ -369,12 +409,7 @@ export class EventsService {
     }
 
     const decoded = decodeNewMessagesCursor(cursor);
-    if (!decoded) {
-      throw new McpError(
-        JsonRpcErrorCode.InvalidParams,
-        "'cursor' is not a cursor this server issued. Omit it to start from now."
-      );
-    }
+    if (!decoded) throw foreignCursorError();
 
     const now = this.now();
     const newestMs = newestScanCursorMs(decoded);
@@ -390,12 +425,13 @@ export class EventsService {
   /** Scan options shared by poll requests and push streams. */
   private scanOptions(
     subscription: EventSubscription,
-    after: string
+    after: string,
+    limitPerChat = DEFAULT_NEW_MESSAGES_PER_CHAT
   ): GetNewMessagesOptions {
     return {
       after,
       maxChats: DEFAULT_NEW_MESSAGES_MAX_CHATS,
-      limitPerChat: DEFAULT_NEW_MESSAGES_PER_CHAT,
+      limitPerChat,
       includeOwn: subscription.includeOwn,
       now: this.now(),
     };
@@ -410,36 +446,11 @@ export class EventsService {
     subscription: EventSubscription,
     params: PollParams
   ): Promise<PollResult> {
-    if (!params.cursor) {
-      const state = await this.startActivityCursor();
-      return {
-        resultType: 'complete',
-        events: [],
-        cursor: encodeActivityCursor(state),
-        truncated: false,
-        hasMore: false,
-        nextPollMs: this.nextPollMs(),
-      };
-    }
-
-    let state = decodeActivityCursor(params.cursor);
+    const state = params.cursor ? this.readActivityCursor(params.cursor, params.maxAgeMs) : null;
     if (!state) {
-      throw new McpError(
-        JsonRpcErrorCode.InvalidParams,
-        "'cursor' is not a cursor this server issued. Omit it to start from now."
-      );
-    }
-
-    if (params.maxAgeMs !== undefined && params.maxAgeMs > 0 && this.now() - state.at > params.maxAgeMs) {
-      state = await this.startActivityCursor();
-      return {
-        resultType: 'complete',
-        events: [],
-        cursor: encodeActivityCursor(state),
-        truncated: true,
-        hasMore: false,
-        nextPollMs: this.nextPollMs(),
-      };
+      // No cursor starts from now; a stale one restarts and reports the gap.
+      const fresh = await this.startActivityCursor();
+      return this.emptyPoll(encodeActivityCursor(fresh), Boolean(params.cursor));
     }
 
     const before = encodeActivityCursor(state);
@@ -457,14 +468,7 @@ export class EventsService {
           `Teams authentication failed while polling events: ${result.error.message}`
         );
       }
-      return {
-        resultType: 'complete',
-        events: [],
-        cursor: before,
-        truncated: false,
-        hasMore: false,
-        nextPollMs: this.nextPollMs(),
-      };
+      return this.emptyPoll(before, false);
     }
 
     this.recordSuccess();
@@ -496,23 +500,8 @@ export class EventsService {
     meta: Record<string, string | RequestId>
   ): Promise<void> {
     const heartbeatMs = clampHeartbeatMs(params.heartbeatMs);
-    let state: ActivityCursorState | null = null;
-    let truncated = false;
-
-    if (params.cursor) {
-      state = decodeActivityCursor(params.cursor);
-      if (!state) {
-        throw new McpError(
-          JsonRpcErrorCode.InvalidParams,
-          "'cursor' is not a cursor this server issued. Omit it to start from now."
-        );
-      }
-      if (params.maxAgeMs !== undefined && params.maxAgeMs > 0 && this.now() - state.at > params.maxAgeMs) {
-        state = null;
-        truncated = true;
-      }
-    }
-
+    let state = params.cursor ? this.readActivityCursor(params.cursor, params.maxAgeMs) : null;
+    const truncated = Boolean(params.cursor) && !state;
     if (!state) {
       state = await this.tryActivityState();
     }
@@ -524,6 +513,10 @@ export class EventsService {
       _meta: meta,
     });
     let lastActivity = this.now();
+    const heartbeat = async (): Promise<void> => {
+      if (state) await this.sendHeartbeat(notify, encodeActivityCursor(state), meta);
+      lastActivity = this.now();
+    };
 
     while (!signal.aborted) {
       if (!state) {
@@ -555,7 +548,7 @@ export class EventsService {
           error: { code: JsonRpcErrorCode.InternalError, message: result.error.message },
           _meta: meta,
         });
-        await this.sleep(this.nextPollMs(), signal);
+        await this.waitForNextPoll(this.nextPollMs(), heartbeatMs, heartbeat, signal);
         continue;
       }
 
@@ -583,25 +576,23 @@ export class EventsService {
       }
 
       if (this.now() - lastActivity >= heartbeatMs) {
-        await this.sendHeartbeat(notify, encodeActivityCursor(state), meta);
-        lastActivity = this.now();
+        await heartbeat();
       }
 
-      await this.waitForNextPoll(this.nextPollMs(), heartbeatMs, async () => {
-        await this.sendHeartbeat(notify, encodeActivityCursor(state as ActivityCursorState), meta);
-        lastActivity = this.now();
-      }, signal);
+      await this.waitForNextPoll(this.nextPollMs(), heartbeatMs, heartbeat, signal);
     }
   }
 
-  /** Whether the activity feed returned an opaque sync state. */
+  /** Maps feed items to occurrences of one event type, oldest first. */
   private mapActivityEvents(
     name: EventSubscription['name'],
     activities: readonly ActivityItem[],
     cursor: string
   ): EventOccurrence[] {
     const wanted = name === MENTION_EVENT ? 'mention' : 'reply';
-    return activities
+    // The feed lists newest first; deliver in arrival order like teams.message.new.
+    return [...activities]
+      .reverse()
       .filter(item => item.type === wanted)
       .map(item => activityToOccurrence(name as typeof MENTION_EVENT | typeof REPLY_EVENT, item, cursor))
       .filter((event): event is EventOccurrence => event !== null);
@@ -620,6 +611,17 @@ export class EventsService {
       syncState: syncState ?? previous.syncState,
       at: this.now(),
     };
+  }
+
+  /**
+   * Decodes a client's activity cursor. Returns null when it is older than
+   * `maxAgeMs`, so the caller restarts from now; throws for a foreign cursor.
+   */
+  private readActivityCursor(cursor: string, maxAgeMs?: number): ActivityCursorState | null {
+    const state = decodeActivityCursor(cursor);
+    if (!state) throw foreignCursorError();
+    const tooOld = maxAgeMs !== undefined && maxAgeMs > 0 && this.now() - state.at > maxAgeMs;
+    return tooOld ? null : state;
   }
 
   /** Starts an activity subscription at "now" without emitting old items. */
@@ -659,6 +661,18 @@ export class EventsService {
   // ───────────────────────────────────────────────────────────────────────────
   // Shared delivery helpers
   // ───────────────────────────────────────────────────────────────────────────
+
+  /** A poll result with no events. */
+  private emptyPoll(cursor: string, truncated: boolean): PollResult {
+    return {
+      resultType: 'complete',
+      events: [],
+      cursor,
+      truncated,
+      hasMore: false,
+      nextPollMs: this.nextPollMs(),
+    };
+  }
 
   /** Logs conversations that could not be scanned in a poll. */
   private warnAboutScanErrors(errors: readonly { conversationId: string }[]): void {

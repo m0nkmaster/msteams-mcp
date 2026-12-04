@@ -5,12 +5,11 @@
 import { describe, it, expect } from 'vitest';
 import { decodeNewMessagesCursor, encodeNewMessagesCursor } from '../api/chatsvc-new-messages.js';
 import {
-  advanceScanCursor,
   createScanCursor,
+  cutScanBatch,
   decodeActivityCursor,
   encodeActivityCursor,
   newestScanCursorMs,
-  truncateScanBatch,
 } from './cursor.js';
 
 const NOW = Date.parse('2026-01-01T12:00:00.000Z');
@@ -47,50 +46,35 @@ describe('scan cursor helpers', () => {
     })).toBe(NOW + 1000);
   });
 
-  it('advances only the event conversation watermark', () => {
-    const base = encodeNewMessagesCursor({
+  it('moves only the returned conversations to the scan state, keeping their older pages', () => {
+    const before = encodeNewMessagesCursor({
       version: 1,
       since: NOW - 60_000,
-      chats: { other: String(NOW - 30_000) },
+      chats: { a: String(NOW - 30_000), done: String(NOW - 40_000) },
+      pending: { done: { older: 'old-done', through: NOW - 40_000 } },
+    });
+    const after = encodeNewMessagesCursor({
+      version: 1,
+      since: NOW,
+      chats: { a: String(NOW - 30_000), b: String(NOW - 5_000), done: String(NOW - 1_000) },
+      pending: { a: { older: 'page-2', through: NOW - 2_000 } },
     });
 
-    const next = decodeNewMessagesCursor(advanceScanCursor(base, 'chat', String(NOW)));
-    expect(next?.chats.chat).toBe(String(NOW));
-    expect(next?.chats.other).toBe(String(NOW - 30_000));
+    const next = decodeNewMessagesCursor(cutScanBatch(before, after, new Set(['a', 'done'])));
+
+    // a is mid backward walk: its older pages must still be fetched.
+    expect(next?.chats.a).toBe(String(NOW - 30_000));
+    expect(next?.pending).toEqual({ a: { older: 'page-2', through: NOW - 2_000 } });
+    // done finished its walk, so its backlog goes.
+    expect(next?.chats.done).toBe(String(NOW - 1_000));
+    // b was withheld and the floor stays put, so b is scanned again.
+    expect(next?.chats.b).toBeUndefined();
     expect(next?.since).toBe(NOW - 60_000);
   });
 
-  it('never moves a watermark backwards and ignores invalid input', () => {
-    const base = encodeNewMessagesCursor({
-      version: 1,
-      since: NOW - 60_000,
-      chats: { chat: String(NOW) },
-    });
-
-    const older = decodeNewMessagesCursor(advanceScanCursor(base, 'chat', String(NOW - 1000)));
-    expect(older?.chats.chat).toBe(String(NOW));
-    expect(advanceScanCursor('nope', 'chat', String(NOW))).toBe('nope');
-    expect(advanceScanCursor(base, 'chat', 'not-a-message-id')).toBe(base);
-  });
-
-  it('builds a partial-batch cursor from the messages actually returned', () => {
-    const base = encodeNewMessagesCursor({
-      version: 1,
-      since: NOW - 60_000,
-      chats: { a: String(NOW - 30_000) },
-    });
-
-    const next = decodeNewMessagesCursor(truncateScanBatch(base, [
-      { conversationId: 'a', messageId: String(NOW - 20_000) },
-      { conversationId: 'b', messageId: String(NOW - 10_000) },
-    ]));
-
-    expect(next?.since).toBe(NOW - 60_000);
-    expect(next?.chats.a).toBe(String(NOW - 20_000));
-    expect(next?.chats.b).toBe(String(NOW - 10_000));
-  });
-
-  it('returns the input unchanged when it is not a scan cursor', () => {
-    expect(truncateScanBatch('nope', [{ conversationId: 'a', messageId: '1' }])).toBe('nope');
+  it('returns the input unchanged when either cursor is not a scan cursor', () => {
+    const base = createScanCursor(NOW);
+    expect(cutScanBatch('nope', base, new Set(['a']))).toBe('nope');
+    expect(cutScanBatch(base, 'nope', new Set(['a']))).toBe(base);
   });
 });
