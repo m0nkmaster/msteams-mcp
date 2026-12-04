@@ -392,18 +392,22 @@ export function normalizeEmailQuery(query: string): string {
  * 
  * By default, calendar responses (Accepted/Declined/Tentative/Canceled)
  * are filtered out. Set `excludeCalendarResponses: false` to include them.
+ * `examined` counts every item Substrate returned, filtered or not, and
+ * `moreAvailable` is Substrate's own `MoreResultsAvailable` flag.
  */
 export function parseEmailSearchResults(
   entitySets: unknown[] | undefined,
   options: { excludeCalendarResponses?: boolean } = {},
-): { results: EmailSearchResult[]; total?: number; filteredCount?: number } {
+): { results: EmailSearchResult[]; total?: number; filteredCount?: number; examined: number; moreAvailable?: boolean } {
   const excludeCalendar = options.excludeCalendarResponses ?? true;
   const results: EmailSearchResult[] = [];
   let total: number | undefined;
   let filteredCount = 0;
+  let examined = 0;
+  let moreAvailable: boolean | undefined;
 
   if (!Array.isArray(entitySets)) {
-    return { results, total };
+    return { results, total, examined };
   }
 
   for (const entitySet of entitySets) {
@@ -418,10 +422,14 @@ export function parseEmailSearchResults(
         if (typeof rsTotal === 'number') {
           total = rsTotal;
         }
+        if (typeof rs.MoreResultsAvailable === 'boolean') {
+          moreAvailable = rs.MoreResultsAvailable;
+        }
 
         const items = rs.Results as unknown[] | undefined;
         if (Array.isArray(items)) {
           for (const item of items) {
+            examined++;
             const parsed = parseEmailResult(item as Record<string, unknown>);
             if (parsed) {
               if (excludeCalendar && parsed.emailType === 'calendar-response') {
@@ -436,7 +444,7 @@ export function parseEmailSearchResults(
     }
   }
 
-  return { results, total, filteredCount: filteredCount > 0 ? filteredCount : undefined };
+  return { results, total, filteredCount: filteredCount > 0 ? filteredCount : undefined, examined, moreAvailable };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

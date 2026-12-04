@@ -208,7 +208,9 @@ export async function searchEmails(
       },
       from,
       size,
-      topResultsCount: 5,
+      // Top results come first on page 1 and then again in the date-sorted
+      // list, so the same email showed up twice. Ask for the list alone.
+      topResultsCount: 0,
     }],
     QueryAlterationOptions: {
       EnableAlteration: true,
@@ -242,10 +244,15 @@ export async function searchEmails(
 
   const data = response.value.data;
   const entitySets = Array.isArray(data.EntitySets) ? data.EntitySets : undefined;
-  const { results, total, filteredCount } = parseEmailSearchResults(entitySets);
+  const { results, total: estimatedTotal, filteredCount, examined, moreAvailable } = parseEmailSearchResults(entitySets);
 
   const maxResults = options.maxResults ?? size;
   const limitedResults = results.slice(0, maxResults);
+
+  // Substrate's Total is only an estimate and is often too high. When it says
+  // there is nothing more, this page has the last match, so the count is exact.
+  const isLastPage = moreAvailable === false && (examined > 0 || from === 0);
+  const total = isLastPage ? from + examined : estimatedTotal;
 
   return ok({
     results: limitedResults,
@@ -255,9 +262,9 @@ export async function searchEmails(
       size,
       returned: limitedResults.length,
       total,
-      hasMore: total !== undefined
+      hasMore: moreAvailable ?? (total !== undefined
         ? from + size < total
-        : results.length >= size,
+        : results.length >= size),
     },
   });
 }
