@@ -273,4 +273,10 @@ describe('withUploadedLocations', () => {
     expect(mapped.code).toBe(ErrorCode.API_ERROR);
     expect(mapped.message).toContain('https://x.sharepoint.com/a.txt');
   });
+
+  it('marks a retryable error not retryable once files are uploaded', () => {
+    const mapped = withUploadedLocations(createError(ErrorCode.RATE_LIMITED, 'HTTP 429', { retryable: true }), uploaded, 'Not sent.');
+    expect(mapped.code).toBe(ErrorCode.RATE_LIMITED);
+    expect(mapped.retryable).toBe(false);
+  });
 });

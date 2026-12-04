@@ -220,6 +220,8 @@ export function withUploadedLocations(error: McpError, uploaded: UploadedAttachm
   return {
     ...error,
     message,
+    // A blind retry would upload and share every file again.
+    retryable: false,
     suggestions: [...error.suggestions, 'Retrying uploads the files again (renamed); delete the copies listed above from OneDrive if they are not needed'],
   };
 }

@@ -1,10 +1,13 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { ErrorCode } from '../types/errors.js';
 import { UPLOAD_ROOTS_ENV } from '../constants.js';
 import { openLocalUpload, parseUploadRoots, toDriveFileName, type LocalUploadFile } from './local-files.js';
+
+const configDir = vi.hoisted(() => `${process.env.TMPDIR ?? '/tmp'}/local-files-config-${process.pid}`);
+vi.mock('../auth/session-store.js', () => ({ CONFIG_DIR: configDir }));
 
 let dir: string;
 let allowed: string;
@@ -31,6 +34,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await Promise.all(opened.splice(0).map(f => f.close().catch(() => {})));
   await rm(dir, { recursive: true, force: true });
+  await rm(configDir, { recursive: true, force: true });
 });
 
 describe('openLocalUpload', () => {
@@ -63,6 +67,14 @@ describe('openLocalUpload', () => {
     const result = await openLocalUpload(join(allowed, 'report.pdf'), { maxBytes: 8 });
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.message).toMatch(/is 9 bytes; the limit is 8 bytes/);
+  });
+
+  it("always refuses the server's own data directory, even inside a root", async () => {
+    await mkdir(configDir, { recursive: true });
+    await writeFile(join(configDir, 'session-state.json'), 'encrypted');
+    const result = await openLocalUpload(join(configDir, 'session-state.json'), { roots: [configDir] });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.message).toMatch(/own data directory/);
   });
 
   describe('without upload roots', () => {

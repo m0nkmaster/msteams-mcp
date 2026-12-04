@@ -106,7 +106,7 @@ npx playwright install firefox
 
 `TEAMS_BROWSER` also accepts `chrome` and `msedge`.
 
-`teams_send_message` can attach files from the machine the server runs on. To limit which files it may read and upload, set `TEAMS_UPLOAD_ROOTS` to one or more absolute directories, separated by `:` (`;` on Windows). A file is then accepted only when its real path, with symlinks resolved, is inside one of them. Unset, any regular file the server process can read is allowed, except paths with a hidden file or directory in them (`~/.ssh`, `~/.aws`, `~/.config`, `.env`). That rule does not cover credential stores in ordinary folders, such as `AppData` on Windows or `~/Library/Keychains` on macOS, so set roots there.
+`teams_send_message` can attach files from the machine the server runs on. To limit which files it may read and upload, set `TEAMS_UPLOAD_ROOTS` to one or more absolute directories, separated by `:` (`;` on Windows). A file is then accepted only when its real path, with symlinks resolved, is inside one of them. Unset, any regular file the server process can read is allowed, except paths with a hidden file or directory in them (`~/.ssh`, `~/.aws`, `~/.config`, `.env`). The server's own login data is never sent, with or without roots. The hidden-path rule does not cover credential stores in ordinary folders, such as `AppData` on Windows or `~/Library/Keychains` on macOS, so set roots there.
 
 **Security note:** the model chooses which files to attach, and text in a Teams message, email or file it reads could try to talk it into sending something private. Set `TEAMS_UPLOAD_ROOTS` to a folder meant for sharing if your MCP client approves tool calls automatically.
 

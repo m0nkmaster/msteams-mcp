@@ -10,6 +10,8 @@
  *   inside one of the listed roots;
  * - without it, neither the requested nor the real path has a hidden segment
  *   (`~/.ssh`, `~/.aws`, `~/.config`, `.env`, ...), where credentials live.
+ * The server's own data directory (session, tokens, browser profile) is
+ * always refused, roots or not.
  * Races with a local process that swaps files between the checks and the open
  * are out of scope: such a process can already read the files itself.
  * The file is read through an open handle, one bounded range at a time.
@@ -20,6 +22,7 @@ import { basename, delimiter, isAbsolute, relative, resolve, sep } from 'node:pa
 import { type Result, ok, err } from '../types/result.js';
 import { ErrorCode, createError } from '../types/errors.js';
 import { MAX_ATTACHMENT_SIZE_BYTES, UPLOAD_ROOTS_ENV } from '../constants.js';
+import { CONFIG_DIR } from '../auth/session-store.js';
 
 /** A validated local file, open for reading. Call `close()` when done. */
 export interface LocalUploadFile {
@@ -106,6 +109,12 @@ export async function openLocalUpload(
     real = await realpath(path);
   } catch (error) {
     return invalid(`Cannot access attachment ${path}: ${errorMessage(error)}`);
+  }
+
+  // The server's own session and browser profile: on Windows it has no hidden segment.
+  const [configDir] = await resolveRoots([CONFIG_DIR]);
+  if (configDir && isInside(configDir, real)) {
+    return invalid(`Attachment ${path} is in the Teams MCP server's own data directory, which is never uploaded`);
   }
 
   if (options.roots) {
