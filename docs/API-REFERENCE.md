@@ -411,7 +411,7 @@ Uses the same Substrate v2 query endpoint as Teams message search, but with `con
 | `is:read` / `is:unread` | - | By read status (sent to Substrate as `isread:true` / `isread:false`, since it ignores the `is:` form) |
 | `NOT` | `NOT from:user@co.com` | Exclude results |
 
-**Pagination:** `from` and `size`, as in Teams message search. `Total` is an estimate and is often too high; `MoreResultsAvailable` on the result set says whether another page exists. On the last page `teams_search_email` reports the exact count (`from` plus the items on that page).
+**Pagination:** `from` and `size`, as in Teams message search. `Total` is an estimate and is often too high; `MoreResultsAvailable` on the result set says whether another page exists. On the last page `teams_search_email` reports the exact count (`from` plus the items on that page). Its `nextFrom` is `from` plus every item Substrate returned, including filtered calendar responses, so the next page neither skips nor repeats emails. `size` is capped at `maxResults`, so no fetched item goes unshown.
 
 **Top results:** with `topResultsCount` above 0, the first page starts with up to that many top results and then repeats them in the date-sorted list, so the same email appears twice. Email search sends `topResultsCount: 0`.
 

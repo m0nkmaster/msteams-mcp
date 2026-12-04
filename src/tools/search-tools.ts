@@ -365,9 +365,7 @@ async function handleSearchEmail(
         returned: result.value.pagination.returned,
         total: result.value.pagination.total,
         hasMore: result.value.pagination.hasMore,
-        nextFrom: result.value.pagination.hasMore
-          ? result.value.pagination.from + result.value.pagination.returned
-          : undefined,
+        nextFrom: result.value.pagination.nextFrom,
       },
       ...(result.value.filteredCount ? {
         calendarResponsesFiltered: result.value.filteredCount,
