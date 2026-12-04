@@ -408,7 +408,7 @@ Uses the same Substrate v2 query endpoint as Teams message search, but with `con
 | `subject:` | `subject:"budget review"` | By subject line |
 | `sent:` | `sent:2026-01-20`, `sent:>=2026-01-15` | By date |
 | `hasattachment:true` | - | Emails with attachments |
-| `is:read` / `is:unread` | - | By read status |
+| `is:read` / `is:unread` | - | By read status (sent to Substrate as `isread:true` / `isread:false`, since it ignores the `is:` form) |
 | `NOT` | `NOT from:user@co.com` | Exclude results |
 
 **Pagination:** Same as Teams message search — `from`, `size`, and `Total` in response.

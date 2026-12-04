@@ -12,6 +12,7 @@ import { requireSubstrateTokenAsync, getTenantId, getTeamsBaseUrl, handleSubstra
 import {
   parseSearchResults,
   parseEmailSearchResults,
+  normalizeEmailQuery,
   parsePeopleResults,
   parseChannelResults,
   filterChannelsByName,
@@ -202,7 +203,7 @@ export async function searchEmails(
         'ItemRestId',
       ],
       query: {
-        queryString: query,
+        queryString: normalizeEmailQuery(query),
         displayQueryString: query,
       },
       from,
