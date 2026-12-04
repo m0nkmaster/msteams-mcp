@@ -802,6 +802,12 @@ describe('markdownToTeamsHtml', () => {
     );
   });
 
+  it('keeps a blank line between paragraphs in a list item', () => {
+    expect(markdownToTeamsHtml('- First\n\n  Second')).toBe(
+      '<ul><li><p>First</p><p>&nbsp;</p><p>Second</p></li></ul>'
+    );
+  });
+
   it('converts unordered lists', () => {
     expect(markdownToTeamsHtml('- Item 1\n- Item 2\n- Item 3')).toBe(
       '<ul><li>Item 1</li><li>Item 2</li><li>Item 3</li></ul>'

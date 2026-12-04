@@ -81,6 +81,9 @@ function renderBlocks(tokens: Tokens.Generic[]): string {
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
     switch (tok.type) {
+      case 'text':
+        out += renderInline(tok.tokens ?? [{ type: 'text', raw: tok.text }]);
+        break;
       case 'paragraph':
         out += `<p>${renderInline(tok.tokens)}</p>`;
         break;
@@ -124,20 +127,7 @@ function renderList(tok: Tokens.List): string {
   const tag = tok.ordered ? 'ol' : 'ul';
   let items = '';
   for (const item of tok.items) {
-    let inner = '';
-    for (const child of item.tokens) {
-      if (child.type === 'text') {
-        // 'text' tokens at item level carry the inline content (with 'tokens')
-        const t = child as Tokens.Text;
-        inner += renderInline(t.tokens ?? [{ type: 'text', raw: t.text }]);
-      } else if (child.type === 'list') {
-        inner += renderList(child as Tokens.List);
-      } else {
-        // Block child inside a list item (rare: code, paragraph...)
-        inner += renderBlocks([child]);
-      }
-    }
-    items += `<li>${inner}</li>`;
+    items += `<li>${renderBlocks(item.tokens)}</li>`;
   }
   return `<${tag}>${items}</${tag}>`;
 }
