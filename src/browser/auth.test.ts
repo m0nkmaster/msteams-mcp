@@ -96,6 +96,25 @@ describe('pickSoleAccount', () => {
     expect(locator).not.toHaveBeenCalled();
   });
 
+  it('gives the identity provider more time once the account is picked', async () => {
+    let now = 0;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const { page: p, click } = page(PICKER, 1);
+    const stub = Object.assign(p, {
+      url: () => (now >= 25_000 ? 'https://teams.microsoft.com/' : PICKER),
+      goto: vi.fn(),
+      waitForTimeout: vi.fn(async (ms: number) => { now += ms; }),
+      evaluate: vi.fn(),
+    });
+    vi.mocked(saveAuthenticatedSession).mockResolvedValueOnce(true);
+    try {
+      await ensureAuthenticated(stub, {} as BrowserContext, vi.fn(), false, true, 300_000);
+    } finally {
+      clock.mockRestore();
+    }
+    expect(click).toHaveBeenCalledOnce();
+  });
+
   it('stops headless sign-in at once when several accounts are offered', async () => {
     const { page: p } = page(PICKER, 2);
     const stub = Object.assign(p, { goto: vi.fn(), waitForTimeout: vi.fn(), evaluate: vi.fn() });

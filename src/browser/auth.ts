@@ -228,8 +228,7 @@ export async function ensureAuthenticated(
 ): Promise<void> {
   const log = onProgress ?? ((message: string) => logger.info('auth', message));
   log('Navigating to Teams...');
-  // Federated SSO (account picker → IdP → Teams) takes ~15 s headless, so allow margin.
-  const stopAt = headless ? Math.min(deadline, Date.now() + 45_000) : deadline;
+  let stopAt = headless ? Math.min(deadline, Date.now() + 20_000) : deadline;
   const remaining = stopAt - Date.now();
   if (remaining > 0) {
     await page.goto(TEAMS_URL, { waitUntil: 'commit', timeout: Math.min(30_000, remaining) });
@@ -244,6 +243,8 @@ export async function ensureAuthenticated(
       }
       if (pick === 'clicked') {
         accountPicked = true;
+        // Federated SSO after the picker (IdP → Teams) takes ~15 s headless, so allow margin.
+        stopAt = Math.max(stopAt, Math.min(deadline, Date.now() + 30_000));
         log('Selected the signed-in account on the account picker.');
       }
     }
