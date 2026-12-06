@@ -1157,8 +1157,9 @@ export function parseContentWithMentionsAndLinks(content: string): { html: strin
   };
   
   // Find all mentions and links, then sort by position
+  const mentionMatches = findAll(mentionPattern, 'mention');
   const matches = [
-    ...findAll(mentionPattern, 'mention'),
+    ...mentionMatches,
     ...findAll(linkPattern, 'link'),
   ].sort((a, b) => a.index - b.index);
   
@@ -1172,7 +1173,8 @@ export function parseContentWithMentionsAndLinks(content: string): { html: strin
   // paragraph), then substitute placeholders back with actual HTML.
   const mentions: Mention[] = [];
   const placeholders: Map<string, string> = new Map();
-  let mentionId = 0;
+  // Mention IDs match source-order positions in the serialized mentions array.
+  let mentionId = mentionMatches.length;
   
   // Build content with placeholders (process in reverse to preserve indices).
   // Uses Unicode Private Use Area characters (U+E000, U+E001) as delimiters —
@@ -1185,8 +1187,7 @@ export function parseContentWithMentionsAndLinks(content: string): { html: strin
     let html: string;
     if (m.type === 'mention') {
       mentions.push({ mri: m.target, displayName: m.text });
-      html = buildMentionHtml(m.text, mentionId, m.target);
-      mentionId++;
+      html = buildMentionHtml(m.text, --mentionId, m.target);
     } else {
       const safeText = escapeHtmlChars(m.text);
       const safeUrl = sanitizeLinkUrl(m.target).replace(/"/g, '&quot;');
