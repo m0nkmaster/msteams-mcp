@@ -138,18 +138,21 @@ describe('parseContentWithMentionsAndLinks', () => {
     expect(html).toContain('engineering');
   });
 
-  it('handles mixed person and tag mentions in order', () => {
+  it('binds each rendered mention to the correct recipient with a link mixed in', () => {
     const { html, mentions } = parseContentWithMentionsAndLinks(
-      '@[Alice](8:orgid:abc) and @[my-tag](tag:xyz123) - thoughts?'
+      '@[Alice](8:orgid:alice), see [docs](https://example.com) with @[Bob](8:orgid:bob) and @[Engineering](tag:xyz123).'
     );
-    expect(mentions).toHaveLength(2);
-    expect(mentions[0].mri).toBe('8:orgid:abc');
-    expect(mentions[1].mri).toBe('tag:xyz123');
-    // Person mention should have readonly wrapper
-    expect(html).toContain('<readonly');
-    // Both names present
-    expect(html).toContain('Alice');
-    expect(html).toContain('my-tag');
+    const entities: Array<{ itemid: string; mri: string; mentionType: string; displayName: string }> =
+      JSON.parse(buildMentionsProperty(mentions));
+    const recipients = Array.from(html.matchAll(/<span itemtype="http:\/\/schema\.skype\.com\/Mention" itemscope itemid="(\d+)">([^<]+)<\/span>/g),
+      ([, itemId, label]) => ({ label, entity: entities.find(entity => entity.itemid === itemId) }));
+
+    expect(recipients).toMatchObject([
+      { label: 'Alice', entity: { mri: '8:orgid:alice', mentionType: 'person', displayName: 'Alice' } },
+      { label: 'Bob', entity: { mri: '8:orgid:bob', mentionType: 'person', displayName: 'Bob' } },
+      { label: 'Engineering', entity: { mri: 'xyz123', mentionType: 'tag', displayName: 'Engineering' } },
+    ]);
+    expect(html).toContain('<a href="https://example.com">docs</a>');
   });
 
   it('returns markdown-converted HTML when no mentions or links', () => {
