@@ -543,7 +543,7 @@ const getMessageToolDefinition: Tool = {
 
 const listChatsToolDefinition: Tool = {
   name: 'teams_list_chats',
-  description: 'List the user\'s recent conversations (1:1 chats, group chats, meetings and channels), newest activity first. Returns conversationId, chatType (oneOnOne/group/meeting/channel), topic, and a preview of the last message (sender, time, text). Use the returned conversationId with teams_get_thread to read messages or teams_send_message to reply. This is the fastest way to discover active chat IDs without a search.',
+  description: 'List the user\'s recent conversations (1:1 chats, group chats, meetings and channels), newest activity first. Returns conversationId, chatType (oneOnOne/group/meeting/channel), topic, and a preview of the last message (sender, time, text). 1:1 chats and group chats without a topic also get displayName, built from their members: the other person, or up to three members and a count of the rest (e.g. "Ana, Bruno, Carla + 2 more"). Use the returned conversationId with teams_get_thread to read messages or teams_send_message to reply. This is the fastest way to discover active chat IDs without a search.',
   inputSchema: {
     type: 'object',
     properties: {

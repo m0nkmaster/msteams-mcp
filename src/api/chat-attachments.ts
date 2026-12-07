@@ -22,15 +22,12 @@
  * the files are still attached for everyone else.
  */
 
-import { httpRequest } from '../utils/http.js';
-import { CHATSVC_API, getSkypeAuthHeaders } from '../utils/api-config.js';
 import { requireGraphTokenAsync, requireMessageAuthWithConfig } from '../utils/auth-guards.js';
 import { openLocalUpload, parseUploadRoots, type LocalUploadFile } from '../utils/local-files.js';
-import { extractOneOnOneMemberIds, isChannelThread } from './chatsvc-messaging.js';
+import { extractOneOnOneMemberIds, getRoster } from './chatsvc-messaging.js';
 import { uploadChatFile, grantReadAccess, type UploadedDriveItem } from './graph-upload-api.js';
 import { type Result, ok, err } from '../types/result.js';
 import { type McpError, ErrorCode, createError } from '../types/errors.js';
-import type { RawThreadResponse } from '../types/api-responses.js';
 import type { ChatFileEntry } from '../types/teams.js';
 import {
   MAX_MESSAGE_ATTACHMENTS,
@@ -103,28 +100,6 @@ function channelError(): McpError {
       'Upload the file to the channel\'s Files tab in Teams and send its link',
       'Or attach the file in a 1:1 or group chat instead',
     ] });
-}
-
-interface Roster {
-  members: string[];
-  isChannel: boolean;
-}
-
-/** Fetches a thread's member MRIs and whether it is a channel. */
-async function getRoster(conversationId: string): Promise<Result<Roster>> {
-  const authResult = requireMessageAuthWithConfig();
-  if (!authResult.ok) return authResult;
-  const { auth, region, baseUrl } = authResult.value;
-  const response = await httpRequest<RawThreadResponse>(CHATSVC_API.thread(region, conversationId, baseUrl), {
-    method: 'GET',
-    headers: getSkypeAuthHeaders(auth.skypeToken, auth.authToken, baseUrl),
-  });
-  if (!response.ok) return response;
-  const data = response.value.data;
-  return ok({
-    members: (data.members ?? []).map(m => m.id).filter((id): id is string => !!id),
-    isChannel: isChannelThread(data.properties?.productThreadType, data.properties?.threadType?.toLowerCase()),
-  });
 }
 
 /**

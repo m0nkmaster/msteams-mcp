@@ -15,7 +15,7 @@ import { stripHtml, extractLinks, buildMessageLink, buildOneOnOneConversationId,
 import { resolveNames } from './profile-api.js';
 import { SELF_CHAT_ID, MRI_ORGID_PREFIX, DEFAULT_WAIT_SECONDS, DEFAULT_WAIT_INTERVAL_SECONDS, MAX_WAIT_SECONDS } from '../constants.js';
 import { formatHumanReadableDate } from './chatsvc-common.js';
-import type { RawChatsvcMessage, RawConversationResponse, RawCreateThreadResponse } from '../types/api-responses.js';
+import type { RawChatsvcMessage, RawConversationResponse, RawCreateThreadResponse, RawThreadResponse } from '../types/api-responses.js';
 import type { ChatFileEntry } from '../types/teams.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1370,6 +1370,29 @@ export function extractOneOnOneMemberIds(conversationId: string): string[] | nul
   const parts = match[1].split('_');
   if (parts.length !== 2 || parts.some(p => p.length === 0)) return null;
   return parts;
+}
+
+/** A thread's member MRIs and whether it is a channel. */
+export interface Roster {
+  members: string[];
+  isChannel: boolean;
+}
+
+/** Fetches a thread's member MRIs and whether it is a channel. */
+export async function getRoster(conversationId: string): Promise<Result<Roster>> {
+  const authResult = requireMessageAuthWithConfig();
+  if (!authResult.ok) return authResult;
+  const { auth, region, baseUrl } = authResult.value;
+  const response = await httpRequest<RawThreadResponse>(CHATSVC_API.thread(region, conversationId, baseUrl), {
+    method: 'GET',
+    headers: getSkypeAuthHeaders(auth.skypeToken, auth.authToken, baseUrl),
+  });
+  if (!response.ok) return response;
+  const data = response.value.data;
+  return ok({
+    members: (data.members ?? []).map(m => m.id).filter((id): id is string => !!id),
+    isChannel: isChannelThread(data.properties?.productThreadType, data.properties?.threadType?.toLowerCase()),
+  });
 }
 
 /**

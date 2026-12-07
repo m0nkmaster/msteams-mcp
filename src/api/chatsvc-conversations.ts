@@ -10,11 +10,15 @@ import { CHATSVC_API, getSkypeAuthHeaders } from '../utils/api-config.js';
 import { type Result, ok } from '../types/result.js';
 import { requireMessageAuthWithConfig } from '../utils/auth-guards.js';
 import { stripHtml } from '../utils/parsers.js';
-import { cursorFromBackwardLink } from './chatsvc-messaging.js';
-import { DEFAULT_THREAD_LIMIT } from '../constants.js';
+import { cursorFromBackwardLink, extractOneOnOneMemberIds, getRoster } from './chatsvc-messaging.js';
+import { resolveNames } from './profile-api.js';
+import { DEFAULT_THREAD_LIMIT, MRI_BOT_PREFIX, MRI_ORGID_PREFIX } from '../constants.js';
 
 /** Maximum length of a last-message preview before truncation. */
 const PREVIEW_MAX_LENGTH = 120;
+
+/** Member names a display name lists before the rest become a count. */
+const DISPLAY_NAME_MEMBERS = 3;
 
 /** Conversation type, derived from the conversation ID. */
 export type ChatType = 'channel' | 'meeting' | 'group' | 'oneOnOne' | 'chat';
@@ -24,6 +28,13 @@ export interface ChatSummary {
   conversationId: string;
   /** Channel/group topic, or empty for 1:1 chats. */
   topic: string;
+  /**
+   * Name for a 1:1 chat or a group chat without a topic, built from its
+   * members the way Teams names them: the other person, or up to three
+   * members and a count of the rest. Unset when the chat has a topic or the
+   * names could not be read.
+   */
+  displayName?: string;
   chatType: ChatType;
   /** ISO timestamp of the last message, or empty if unknown. */
   lastMessageTime: string;
@@ -85,9 +96,53 @@ export function parseConversation(raw: Record<string, unknown>): ChatSummary | n
   };
 }
 
+/** Joins member names into a display name: "Ana, Bruno, Carla + 2 more". */
+export function formatMemberNames(names: string[], memberCount = names.length): string {
+  const shown = names.slice(0, DISPLAY_NAME_MEMBERS);
+  const rest = memberCount - shown.length;
+  return rest > 0 ? `${shown.join(', ')} + ${rest} more` : shown.join(', ');
+}
+
+/** A chat's members other than the user and bots: from the ID for 1:1 chats, else from the roster. */
+async function otherMembers(chat: ChatSummary, selfMri: string): Promise<string[] | undefined> {
+  const oneOnOne = extractOneOnOneMemberIds(chat.conversationId);
+  let members: string[];
+  if (oneOnOne) {
+    members = oneOnOne.map(id => `${MRI_ORGID_PREFIX}${id}`);
+  } else {
+    const roster = await getRoster(chat.conversationId);
+    if (!roster.ok) return undefined;
+    members = roster.value.members;
+  }
+  const self = selfMri.toLowerCase();
+  return members.filter(mri => mri.toLowerCase() !== self && !mri.startsWith(MRI_BOT_PREFIX));
+}
+
+/**
+ * Sets `displayName` on 1:1 chats and group chats without a topic. Costs one
+ * roster request per such group chat and one profile lookup for all names. A
+ * failure only leaves `displayName` unset.
+ */
+async function addDisplayNames(chats: ChatSummary[], selfMri: string): Promise<void> {
+  const untitled = chats.filter(c => !c.topic && (c.chatType === 'oneOnOne' || c.chatType === 'group'));
+  if (untitled.length === 0) return;
+  const members = await Promise.all(untitled.map(chat => otherMembers(chat, selfMri)));
+  const wanted = [...new Set(members.flatMap(m => m?.slice(0, DISPLAY_NAME_MEMBERS) ?? []))];
+  const resolved = await resolveNames(wanted);
+  const names = new Map([...resolved].map(([mri, name]) => [mri.toLowerCase(), name]));
+  untitled.forEach((chat, i) => {
+    const others = members[i] ?? [];
+    const shown = others.slice(0, DISPLAY_NAME_MEMBERS)
+      .map(mri => names.get(mri.toLowerCase()))
+      .filter((name): name is string => !!name);
+    if (shown.length > 0) chat.displayName = formatMemberNames(shown, others.length);
+  });
+}
+
 /**
  * Lists the user's recent conversations (chats, group chats, meetings and
- * channels), newest activity first, capped at `limit`.
+ * channels), newest activity first, capped at `limit`. 1:1 chats and group
+ * chats without a topic get a `displayName` built from their members.
  */
 export async function getConversations(
   options: { limit?: number; page?: string } = {}
@@ -123,6 +178,7 @@ export async function getConversations(
     .map(c => parseConversation(c as Record<string, unknown>))
     .filter((c): c is ChatSummary => c !== null)
     .slice(0, limit);
+  await addDisplayNames(conversations, auth.userMri);
 
   return ok({ conversations, nextPage: cursorFromBackwardLink(response.value.data._metadata?.backwardLink) });
 }
