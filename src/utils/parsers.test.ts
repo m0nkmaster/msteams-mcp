@@ -1092,6 +1092,32 @@ describe('parseTeamsList', () => {
     expect(results[0].channels[0].isMember).toBe(true);
   });
 
+  type GroupIdCase = { name: string; team: Record<string, unknown>; channels: Record<string, unknown>[]; expected: string };
+  it.each<GroupIdCase>([
+    {
+      name: 'from teamSiteInformation, for every channel',
+      team: { teamSiteInformation: { groupId: 'group-1' } },
+      channels: [{ id: '19:general@thread.skype', displayName: 'General' }, { id: '19:ch@thread.skype', displayName: 'Design' }],
+      expected: 'group-1',
+    },
+    {
+      name: 'from the one channel that has it when teamSiteInformation is missing',
+      team: {},
+      channels: [{ id: '19:ch@thread.skype', displayName: 'Design' }, { id: '19:general@thread.skype', displayName: 'General', groupId: 'group-2' }],
+      expected: 'group-2',
+    },
+    {
+      name: 'empty when nothing has it',
+      team: {},
+      channels: [{ id: '19:ch@thread.skype', displayName: 'Design' }],
+      expected: '',
+    },
+  ])('sets the team group ID $name', ({ team, channels, expected }) => {
+    const [parsed] = parseTeamsList({ teams: [{ id: '19:general@thread.skype', displayName: 'Eng', ...team, channels }] });
+    expect(parsed.teamId).toBe(expected);
+    expect(parsed.channels.map(c => c.teamId)).toEqual(channels.map(() => expected));
+  });
+
   it('maps channelType 2 to Shared', () => {
     const data = {
       teams: [

@@ -22,6 +22,7 @@ This is a test script for verifying all MCP tools work correctly before release.
 | `teams_search_email` | Search emails in your mailbox (same auth as Teams) |
 | `teams_get_email` | Read a full email (body, recipients, attachments) by id from teams_search_email |
 | `teams_find_channel` | Find channels by name (your teams + org-wide) |
+| `teams_list_teams` | List your teams and all their channels |
 | `teams_search_people` | Search for people by name or email |
 | `teams_get_frequent_contacts` | Get frequently contacted people (for name resolution) |
 

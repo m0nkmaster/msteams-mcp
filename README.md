@@ -149,6 +149,7 @@ See [CLI Usage](#cli-usage) for commands, or run `msteams` for the command list.
 | `teams_get_message`  | Get a single message by ID with full content (any age); includes reactions                                                                            |
 | `teams_get_thread`   | Get messages from a conversation/thread; includes reactions; `threadRootId` scopes to one channel thread; `fromUrl` accepts a Teams message deep link; `cursor` pages back through older history |
 | `teams_find_channel` | Find channels by name (your teams + org-wide discovery)                                                                                               |
+| `teams_list_teams`   | List the teams you are a member of, with all their channels (no search term needed)                                                                   |
 | `teams_get_tags`     | List a team's channel tags for tag @mentions                                                                                                          |
 | `teams_get_activity` | Get activity feed (mentions, reactions, replies, notifications)                                                                                       |
 
