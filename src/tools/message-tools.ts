@@ -417,7 +417,7 @@ const markAsReadToolDefinition: Tool = {
 
 const getActivityToolDefinition: Tool = {
   name: 'teams_get_activity',
-  description: 'Get the user\'s activity feed - mentions, reactions, replies, and other notifications. Returns recent activity items with sender, content, and source conversation context. Pass syncState from a previous response to get only newer items.',
+  description: 'Get the user\'s activity feed - mentions, reactions, replies, and other notifications. Returns recent activity items with type, sender (who mentioned, replied or reacted), content, and the source conversationId and messageId (use them with teams_get_message or teams_get_thread). For a reaction, content is a preview of the message reacted to and activitySubtype is the emoji key. activityType and activitySubtype are Teams\' own labels (e.g. msGraph / privateMeetingCreated for a calendar update). Pass syncState from a previous response to get only newer items.',
   inputSchema: {
     type: 'object',
     properties: {
