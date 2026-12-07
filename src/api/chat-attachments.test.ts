@@ -179,6 +179,14 @@ describe('prepareChatAttachments', () => {
     expect(mockUpload).not.toHaveBeenCalled();
   });
 
+  it('rejects a malformed roster before uploading or sharing', async () => {
+    mockHttp.mockResolvedValueOnce(ok({ status: 200, headers: new Headers(), data: { members: [null] } }));
+    const result = await prepareChatAttachments(GROUP, [{ path: fileA }]);
+    expect(result).toMatchObject({ ok: false, error: { code: ErrorCode.API_ERROR } });
+    expect(mockUpload).not.toHaveBeenCalled();
+    expect(mockGrant).not.toHaveBeenCalled();
+  });
+
   it('does not warn about bots', async () => {
     mockHttp.mockResolvedValueOnce(roster([`8:orgid:${SELF}`, `8:orgid:${BOB}`, '28:some-bot']));
     const result = await prepareChatAttachments(GROUP, [{ path: fileA }]);

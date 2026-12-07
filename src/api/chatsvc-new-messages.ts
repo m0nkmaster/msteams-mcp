@@ -7,6 +7,7 @@
  * costs a single request instead of one per chat.
  */
 
+import { forEachWithConcurrency } from './chatsvc-common.js';
 import { httpRequest } from '../utils/http.js';
 import { CHATSVC_API, getSkypeAuthHeaders } from '../utils/api-config.js';
 import { type Result, ok, err } from '../types/result.js';
@@ -24,7 +25,7 @@ import {
   DEFAULT_NEW_MESSAGES_MAX_CHATS,
   DEFAULT_NEW_MESSAGES_PER_CHAT,
   MAX_NEW_MESSAGES_PER_CHAT,
-  NEW_MESSAGES_FETCH_CONCURRENCY,
+  CHATSVC_FETCH_CONCURRENCY,
   NEW_MESSAGES_FLOOR_SKEW_MS,
   NEW_MESSAGES_SNIPPET_MAX_LENGTH,
   MAX_THREAD_LIMIT,
@@ -256,22 +257,6 @@ export function orderNewMessages(items: NewMessageItem[]): NewMessageItem[] {
 // Orchestration
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Runs an async worker over items with a bounded number in flight. */
-async function forEachWithConcurrency<T>(
-  items: readonly T[],
-  limit: number,
-  worker: (item: T) => Promise<void>
-): Promise<void> {
-  let next = 0;
-  const runners = Array.from({ length: Math.min(Math.max(1, limit), items.length) }, async () => {
-    while (next < items.length) {
-      const item = items[next++];
-      await worker(item);
-    }
-  });
-  await Promise.all(runners);
-}
-
 /** True when a `from` value refers to the signed-in user's MRI. */
 function isFromUser(from: string | undefined, userMri: string): boolean {
   if (!from) return false;
@@ -343,7 +328,7 @@ export async function getNewMessages(
   const errors: NewMessagesError[] = [];
   let messagesTruncated = false;
 
-  await forEachWithConcurrency(conversations, NEW_MESSAGES_FETCH_CONCURRENCY, async conversation => {
+  await forEachWithConcurrency(conversations, CHATSVC_FETCH_CONCURRENCY, async conversation => {
     const conversationId = conversation.conversationId;
     const watermark = chats[conversationId];
     const watermarkId = parseMessageId(watermark);

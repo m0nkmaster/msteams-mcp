@@ -156,8 +156,8 @@ export const MAX_NEW_MESSAGES_PER_CHAT = 200;
 /** Maximum length of a new-message snippet, including any ellipsis. */
 export const NEW_MESSAGES_SNIPPET_MAX_LENGTH = 200;
 
-/** Conversations fetched in parallel while polling for new messages. */
-export const NEW_MESSAGES_FETCH_CONCURRENCY = 5;
+/** Maximum parallel conversation fetches per chat list or message scan. */
+export const CHATSVC_FETCH_CONCURRENCY = 5;
 
 /**
  * Overlap kept before the client clock when advancing the new-message poll

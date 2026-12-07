@@ -15,6 +15,7 @@ import { stripHtml, extractLinks, buildMessageLink, buildOneOnOneConversationId,
 import { resolveNames } from './profile-api.js';
 import { SELF_CHAT_ID, MRI_ORGID_PREFIX, DEFAULT_WAIT_SECONDS, DEFAULT_WAIT_INTERVAL_SECONDS, MAX_WAIT_SECONDS } from '../constants.js';
 import { formatHumanReadableDate } from './chatsvc-common.js';
+import { z } from 'zod';
 import type { RawChatsvcMessage, RawConversationResponse, RawCreateThreadResponse } from '../types/api-responses.js';
 import type { ChatFileEntry } from '../types/teams.js';
 
@@ -1370,6 +1371,36 @@ export function extractOneOnOneMemberIds(conversationId: string): string[] | nul
   const parts = match[1].split('_');
   if (parts.length !== 2 || parts.some(p => p.length === 0)) return null;
   return parts;
+}
+
+/** A thread's member MRIs and whether it is a channel. */
+export interface Roster {
+  members: string[];
+  isChannel: boolean;
+}
+
+const rosterSchema = z.object({
+  members: z.array(z.object({ id: z.string().trim().min(1) })),
+  properties: z.object({ productThreadType: z.string().optional(), threadType: z.string().optional() }).optional(),
+});
+
+/** Fetches a thread's member MRIs and whether it is a channel. */
+export async function getRoster(conversationId: string): Promise<Result<Roster>> {
+  const authResult = requireMessageAuthWithConfig();
+  if (!authResult.ok) return authResult;
+  const { auth, region, baseUrl } = authResult.value;
+  const response = await httpRequest(CHATSVC_API.thread(region, conversationId, baseUrl), {
+    method: 'GET',
+    headers: getSkypeAuthHeaders(auth.skypeToken, auth.authToken, baseUrl),
+  });
+  if (!response.ok) return response;
+  const parsed = rosterSchema.safeParse(response.value.data);
+  if (!parsed.success) return err(createError(ErrorCode.API_ERROR, 'Invalid thread roster from Teams.'));
+  const { members, properties } = parsed.data;
+  return ok({
+    members: members.map(m => m.id),
+    isChannel: isChannelThread(properties?.productThreadType, properties?.threadType?.toLowerCase()),
+  });
 }
 
 /**
