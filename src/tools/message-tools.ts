@@ -1150,7 +1150,7 @@ async function handleGetMessage(
 async function handleListChats(
   input: z.infer<typeof ListChatsInputSchema>
 ): Promise<ToolResult> {
-  const result = await getConversations({ limit: input.limit });
+  const result = await getConversations({ limit: input.limit, includeDisplayNames: true });
 
   if (!result.ok) {
     return { success: false, error: result.error };

@@ -294,10 +294,10 @@ beforeEach(() => {
 });
 
 describe('getNewMessages', () => {
-  it('costs one request when no conversation has new activity', async () => {
+  it('costs only the list request even when an inactive group has no topic', async () => {
     mockHttp.mockResolvedValue(
       httpOk({
-        conversations: [rawConversation('2026-06-30T08:30:00Z')],
+        conversations: [{ ...rawConversation('2026-06-30T08:30:00Z'), threadProperties: {} }],
       })
     );
 

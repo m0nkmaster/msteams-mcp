@@ -71,23 +71,6 @@ export interface RawConversationResponse {
   [key: string]: unknown;
 }
 
-/** Raw response from chatsvc GET /threads/{id}?view=msnp24Equivalent (roster). */
-export interface RawThreadResponse {
-  id?: string;
-  members?: Array<{
-    /** Member MRI, e.g. `8:orgid:<objectId>`. */
-    id?: string;
-    role?: string;
-    [key: string]: unknown;
-  }>;
-  properties?: {
-    threadType?: string;
-    productThreadType?: string;
-    [key: string]: unknown;
-  };
-  [key: string]: unknown;
-}
-
 /** Raw Microsoft Graph driveItem fields used for chat attachments. */
 export interface RawGraphDriveItem {
   id?: string;

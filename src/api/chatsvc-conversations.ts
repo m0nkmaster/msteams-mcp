@@ -12,7 +12,8 @@ import { requireMessageAuthWithConfig } from '../utils/auth-guards.js';
 import { stripHtml } from '../utils/parsers.js';
 import { cursorFromBackwardLink, extractOneOnOneMemberIds, getRoster } from './chatsvc-messaging.js';
 import { resolveNames } from './profile-api.js';
-import { DEFAULT_THREAD_LIMIT, MRI_BOT_PREFIX, MRI_ORGID_PREFIX } from '../constants.js';
+import { forEachWithConcurrency } from './chatsvc-common.js';
+import { CHATSVC_FETCH_CONCURRENCY, DEFAULT_THREAD_LIMIT, MRI_BOT_PREFIX, MRI_ORGID_PREFIX } from '../constants.js';
 
 /** Maximum length of a last-message preview before truncation. */
 const PREVIEW_MAX_LENGTH = 120;
@@ -126,7 +127,10 @@ async function otherMembers(chat: ChatSummary, selfMri: string): Promise<string[
 async function addDisplayNames(chats: ChatSummary[], selfMri: string): Promise<void> {
   const untitled = chats.filter(c => !c.topic && (c.chatType === 'oneOnOne' || c.chatType === 'group'));
   if (untitled.length === 0) return;
-  const members = await Promise.all(untitled.map(chat => otherMembers(chat, selfMri)));
+  const members: (string[] | undefined)[] = [];
+  await forEachWithConcurrency(untitled, CHATSVC_FETCH_CONCURRENCY, async (chat, i) => {
+    members[i] = await otherMembers(chat, selfMri);
+  });
   const wanted = [...new Set(members.flatMap(m => m?.slice(0, DISPLAY_NAME_MEMBERS) ?? []))];
   const resolved = await resolveNames(wanted);
   const names = new Map([...resolved].map(([mri, name]) => [mri.toLowerCase(), name]));
@@ -141,11 +145,11 @@ async function addDisplayNames(chats: ChatSummary[], selfMri: string): Promise<v
 
 /**
  * Lists the user's recent conversations (chats, group chats, meetings and
- * channels), newest activity first, capped at `limit`. 1:1 chats and group
+ * channels), newest activity first, capped at `limit`. With `includeDisplayNames`, 1:1 chats and group
  * chats without a topic get a `displayName` built from their members.
  */
 export async function getConversations(
-  options: { limit?: number; page?: string } = {}
+  options: { limit?: number; page?: string; includeDisplayNames?: boolean } = {}
 ): Promise<Result<GetConversationsResult>> {
   const authResult = requireMessageAuthWithConfig();
   if (!authResult.ok) {
@@ -178,7 +182,7 @@ export async function getConversations(
     .map(c => parseConversation(c as Record<string, unknown>))
     .filter((c): c is ChatSummary => c !== null)
     .slice(0, limit);
-  await addDisplayNames(conversations, auth.userMri);
+  if (options.includeDisplayNames) await addDisplayNames(conversations, auth.userMri);
 
   return ok({ conversations, nextPage: cursorFromBackwardLink(response.value.data._metadata?.backwardLink) });
 }

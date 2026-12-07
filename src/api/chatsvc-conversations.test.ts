@@ -84,6 +84,8 @@ describe('formatMemberNames', () => {
 });
 
 describe('getConversations display names', () => {
+  const listWithNames = () => getConversations({ includeDisplayNames: true });
+  const httpOk = (data: unknown) => ok({ status: 200, headers: new Headers(), data });
   function respond(conversations: unknown[], rosters: Record<string, string[]>) {
     mockHttp.mockImplementation(async (url: string) => {
       if (url.includes('/users/ME/conversations')) {
@@ -115,7 +117,7 @@ describe('getConversations display names', () => {
       { id: '19:meeting_x@thread.v2' },
     ], { '19:untitled@thread.v2': [SELF, '28:bot', '8:orgid:CCC', '8:orgid:ddd', '8:orgid:eee', '8:orgid:fff'] });
 
-    const result = await getConversations();
+    const result = await listWithNames();
 
     expect(result.ok && result.value.conversations.map(c => c.displayName)).toEqual([
       'Name bbb',
@@ -129,11 +131,37 @@ describe('getConversations display names', () => {
     expect(mockResolveNames.mock.calls[0][0]).toEqual(['8:orgid:bbb', '8:orgid:CCC', '8:orgid:ddd', '8:orgid:eee']);
   });
 
+  it('keeps later chats when one roster is malformed', async () => {
+    mockHttp.mockResolvedValueOnce(httpOk({ conversations: [
+      { id: '19:bad@thread.v2' }, { id: '19:aaa_bbb@unq.gbl.spaces' },
+    ] })).mockResolvedValueOnce(httpOk({ members: [null] }));
+    const result = await listWithNames();
+    expect(result.ok && result.value.conversations.map(c => c.displayName)).toEqual([undefined, 'Name bbb']);
+  });
+
+  it('keeps at most five rosters in flight and preserves list order', async () => {
+    const conversations = Array.from({ length: 6 }, (_, i) => ({ id: `19:group${i}@thread.v2` }));
+    const release: (() => void)[] = [];
+    mockHttp.mockResolvedValueOnce(httpOk({ conversations })).mockImplementation(async url => {
+      await new Promise<void>(resolve => release.push(resolve));
+      const i = conversations.findIndex(c => url.includes(encodeURIComponent(c.id)));
+      return httpOk({ members: [{ id: `8:orgid:id${i}` }] });
+    });
+    const result = listWithNames();
+    await vi.waitFor(() => expect(release).toHaveLength(5));
+    release[4]();
+    await vi.waitFor(() => expect(release).toHaveLength(6));
+    release.forEach(done => done());
+    const chats = await result;
+    expect(chats.ok && chats.value.conversations.map(c => c.displayName)).toEqual(conversations.map((_, i) => `Name id${i}`));
+    expect(mockResolveNames).toHaveBeenCalledTimes(1);
+  });
+
   it('counts members it cannot name', async () => {
     respond([{ id: '19:untitled@thread.v2' }],
       { '19:untitled@thread.v2': [SELF, '8:orgid:ccc', '8:orgid:zzz', '8:orgid:eee', '8:orgid:fff'] });
 
-    const result = await getConversations();
+    const result = await listWithNames();
 
     expect(result.ok && result.value.conversations[0].displayName).toBe('Name ccc, Name eee + 2 more');
   });
@@ -141,7 +169,7 @@ describe('getConversations display names', () => {
   it('leaves displayName unset when the roster cannot be read', async () => {
     respond([{ id: '19:untitled@thread.v2' }], {});
 
-    const result = await getConversations();
+    const result = await listWithNames();
 
     expect(result.ok && result.value.conversations[0]).not.toHaveProperty('displayName');
   });

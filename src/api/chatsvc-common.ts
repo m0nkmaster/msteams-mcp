@@ -5,6 +5,22 @@
  * multiple chatsvc sub-modules.
  */
 
+/** Runs an async worker over items with a bounded number in flight. */
+export async function forEachWithConcurrency<T>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<void>
+): Promise<void> {
+  let next = 0;
+  const runners = Array.from({ length: Math.min(Math.max(1, limit), items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      await worker(items[index], index);
+    }
+  });
+  await Promise.all(runners);
+}
+
 // Reusable date formatter for human-readable timestamps with day of week
 // Hoisted to module scope to avoid creating a new formatter per message
 const humanReadableDateFormatter = new Intl.DateTimeFormat('en-US', {
