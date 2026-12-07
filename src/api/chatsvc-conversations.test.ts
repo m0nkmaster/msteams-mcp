@@ -56,6 +56,17 @@ describe('parseConversation', () => {
     expect(result?.lastMessagePreview.endsWith('…')).toBe(true);
   });
 
+  it('describes a system event instead of showing its raw content', () => {
+    const result = parseConversation({
+      id: '19:x@thread.v2',
+      lastMessage: {
+        messagetype: 'ThreadActivity/AddMember',
+        content: '<addmember><eventtime>1700000000000</eventtime><initiator>8:orgid:aaa</initiator><target>8:orgid:bbb</target><target>8:orgid:ccc</target></addmember>',
+      },
+    });
+    expect(result?.lastMessagePreview).toBe('Added 2 members');
+  });
+
   it('returns null when the conversation has no id', () => {
     expect(parseConversation({})).toBeNull();
     expect(parseConversation({ id: '' })).toBeNull();

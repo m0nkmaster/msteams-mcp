@@ -11,7 +11,7 @@ import { ErrorCode, createError } from '../types/errors.js';
 import { type Result, ok, err } from '../types/result.js';
 import { getUserDisplayName } from '../auth/token-extractor.js';
 import { requireMessageAuth, requireMessageAuthWithConfig, getTeamsBaseUrl, getTenantId } from '../utils/auth-guards.js';
-import { stripHtml, extractLinks, buildMessageLink, buildOneOnOneConversationId, extractObjectId, markdownToTeamsHtml, hasMarkdownFormatting, escapeHtmlChars, sanitizeLinkUrl, parseReactions, type ExtractedLink, type Reaction, type ReactionSummary } from '../utils/parsers.js';
+import { stripHtml, extractLinks, buildMessageLink, buildOneOnOneConversationId, extractObjectId, markdownToTeamsHtml, hasMarkdownFormatting, escapeHtmlChars, sanitizeLinkUrl, parseReactions, parseSystemMessage, systemEventMris, describeSystemEvent, type ExtractedLink, type Reaction, type ReactionSummary, type SystemEvent } from '../utils/parsers.js';
 import { resolveNames } from './profile-api.js';
 import { SELF_CHAT_ID, MRI_ORGID_PREFIX, DEFAULT_WAIT_SECONDS, DEFAULT_WAIT_INTERVAL_SECONDS, MAX_WAIT_SECONDS } from '../constants.js';
 import { formatHumanReadableDate } from './chatsvc-common.js';
@@ -400,13 +400,14 @@ export async function getMessage(
   const when = formatHumanReadableDate(timestamp);
 
   const { reactions, reactionSummary } = parseReactions(msg);
+  const systemEvent = parseSystemMessage(contentType, content, msg.properties);
 
-  // Enrich reactor names via fetchShortProfile batch API
-  await enrichReactionNamesFromProfiles(reactions);
+  // Reactor names and the people a system message names, in one fetchShortProfile batch
+  const names = await resolveMessageNames(reactions, systemEvent ? systemEventMris(systemEvent) : []);
 
   return ok({
     id,
-    content: stripHtml(content),
+    content: systemEvent ? describeSystemEvent(systemEvent, names) : stripHtml(content),
     contentType,
     sender: {
       mri: fromMri,
@@ -478,6 +479,7 @@ export async function getThreadMessages(
   const olderCursor = cursorFromBackwardLink(response.value.data._metadata?.backwardLink);
 
   const messages: ThreadMessage[] = [];
+  const systemEvents: Array<[ThreadMessage, SystemEvent]> = [];
 
   for (const raw of rawMessages) {
     const msg = raw as RawChatsvcMessage;
@@ -529,6 +531,7 @@ export async function getThreadMessages(
     const when = formatHumanReadableDate(timestamp);
 
     const { reactions, reactionSummary } = parseReactions(msg);
+    const systemEvent = parseSystemMessage(contentType, content, msg.properties);
 
     messages.push({
       id,
@@ -550,13 +553,14 @@ export async function getThreadMessages(
       reactions,
       reactionSummary,
     });
+    if (systemEvent) systemEvents.push([messages[messages.length - 1], systemEvent]);
   }
 
-  // Enrich reactor names via fetchShortProfile batch API.
-  // Collects all unresolved reactor MRIs across all messages and resolves
-  // them in a single batch call.
+  // Resolve reactor names and the people system messages name, across all
+  // messages, in a single fetchShortProfile batch call.
   const allReactions = messages.flatMap(m => m.reactions ?? []);
-  await enrichReactionNamesFromProfiles(allReactions);
+  const names = await resolveMessageNames(allReactions, systemEvents.flatMap(([, event]) => systemEventMris(event)));
+  for (const [message, event] of systemEvents) message.content = describeSystemEvent(event, names);
 
   // Sort by timestamp - default to newest-first (desc) for "what's latest" use cases
   const order = options.order ?? 'desc';
@@ -1585,29 +1589,23 @@ export async function waitForReply(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Internal Helpers (reaction name enrichment)
+// Internal Helpers (name enrichment)
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Enriches reaction display names via the fetchShortProfile batch API.
- *
- * Collects MRIs missing display names from the given reactions, resolves
- * them in a single batch call, then updates the reaction objects in-place.
+ * Resolves names via the fetchShortProfile batch API, in a single call:
+ * reactors missing a display name (updated in-place) and `otherMris`
+ * (people named in system messages). Returns every name it found.
  */
-async function enrichReactionNamesFromProfiles(reactions?: Reaction[]): Promise<void> {
-  if (!reactions || reactions.length === 0) return;
-
+async function resolveMessageNames(reactions: Reaction[] = [], otherMris: string[] = []): Promise<Map<string, string>> {
   const unresolvedMris = reactions
     .filter(r => !r.user.displayName && r.user.mri)
     .map(r => r.user.mri);
 
-  if (unresolvedMris.length === 0) return;
-
   // Deduplicate MRIs for the batch call
-  const uniqueMris = [...new Set(unresolvedMris)];
+  const uniqueMris = [...new Set([...unresolvedMris, ...otherMris])];
+  if (uniqueMris.length === 0) return new Map();
   const nameMap = await resolveNames(uniqueMris);
-
-  if (nameMap.size === 0) return;
 
   for (const reaction of reactions) {
     if (!reaction.user.displayName) {
@@ -1615,4 +1613,5 @@ async function enrichReactionNamesFromProfiles(reactions?: Reaction[]): Promise<
       if (name) reaction.user.displayName = name;
     }
   }
+  return nameMap;
 }

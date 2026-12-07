@@ -73,7 +73,7 @@ src/
 │   └── auth.ts           # Authentication detection and manual login handling
 ├── utils/
 │   ├── parsers.ts        # Pure parsing functions (barrel; testable submodules)
-│   ├── parsers-*.ts      # Parser submodules (html, markdown, search, people, channels, identifiers, reactions, virtual)
+│   ├── parsers-*.ts      # Parser submodules (html, markdown, search, people, channels, identifiers, reactions, system, virtual)
 │   ├── http.ts           # HTTP client with retry, timeout, error handling
 │   ├── api-config.ts     # API endpoints and header configuration
 │   ├── logger.ts         # Prefixed logger used for all production logging
@@ -305,6 +305,7 @@ Conversation ID patterns: channels `19:xxx@thread.tacv2`; meetings `19:meeting_x
 
 - **Conversation types**: chatsvc returns `threadType` (`topic`, `space`, `meeting`, `chat`) and `productThreadType` (`TeamsStandardChannel`, `TeamsTeam`, `TeamsPrivateChannel`, `Meeting`, `Chat`, `OneOnOne`). See `docs/API-REFERENCE.md`.
 - **Chats without a topic**: the conversation list carries no member names. `teams_list_chats` names 1:1 chats from the other member in the conversation ID and group chats from the thread roster (`/v1/threads/{id}`), with one `fetchShortProfile` call for all the names.
+- **System messages**: members added or removed, topic changes and calls come as `ThreadActivity/*` and `Event/Call` messages whose content is XML or JSON full of MRIs. `parsers-system.ts` turns them into one line of text ("Ana added Bruno, Carla", "Call ended after 44m 24s. Participants: ...") and keeps the type in `contentType`. Threads name the people in the same `fetchShortProfile` call as the reactors; the chat list preview makes no lookup, so it counts people instead ("Added 2 members").
 - **Virtual conversations**: IDs like `48:saved`, `48:threads`, `48:mentions`, `48:notifications`, `48:notes` aggregate across conversations; messages include `clumpId` for the source.
 - **User ID formats**: `extractObjectId()` in `parsers.ts` handles raw GUIDs, MRIs (`8:orgid:...`), tenant-suffixed IDs, base64 GUIDs (little-endian), and Skype IDs.
 - **Deleted messages**: returned with empty `content` and a `deletetime` property; filtered out in `getThreadMessages()` to avoid phantom "empty" messages.

@@ -11,6 +11,7 @@
  * - parsers-channels: Channel and team list parsing
  * - parsers-virtual: Virtual conversation messages and transcript formatting
  * - parsers-reactions: Emoji reaction parsing from raw messages
+ * - parsers-system: System messages (members, topic, calls) as readable text
  */
 
 export { extractLinks, stripHtml, escapeHtmlChars, sanitizeLinkUrl, type ExtractedLink } from './parsers-html.js';
@@ -67,3 +68,9 @@ export {
   type ReactionSummary,
   type ParsedReactions,
 } from './parsers-reactions.js';
+export {
+  parseSystemMessage,
+  systemEventMris,
+  describeSystemEvent,
+  type SystemEvent,
+} from './parsers-system.js';

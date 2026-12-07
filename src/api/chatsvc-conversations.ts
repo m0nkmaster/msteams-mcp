@@ -9,7 +9,7 @@ import { httpRequest } from '../utils/http.js';
 import { CHATSVC_API, getSkypeAuthHeaders } from '../utils/api-config.js';
 import { type Result, ok } from '../types/result.js';
 import { requireMessageAuthWithConfig } from '../utils/auth-guards.js';
-import { stripHtml } from '../utils/parsers.js';
+import { describeSystemEvent, parseSystemMessage, stripHtml } from '../utils/parsers.js';
 import { cursorFromBackwardLink, extractOneOnOneMemberIds, getRoster } from './chatsvc-messaging.js';
 import { resolveNames } from './profile-api.js';
 import { forEachWithConcurrency } from './chatsvc-common.js';
@@ -86,6 +86,12 @@ export function parseConversation(raw: Record<string, unknown>): ChatSummary | n
   const lastMessageFrom =
     typeof lastMessage.imdisplayname === 'string' ? lastMessage.imdisplayname : '';
   const rawContent = typeof lastMessage.content === 'string' ? lastMessage.content : '';
+  const messageType = typeof lastMessage.messagetype === 'string' ? lastMessage.messagetype : undefined;
+  const properties = lastMessage.properties && typeof lastMessage.properties === 'object'
+    ? lastMessage.properties as Record<string, unknown>
+    : undefined;
+  // System events (members added, calls) would strip to timestamps and MRIs, so describe them.
+  const systemEvent = parseSystemMessage(messageType, rawContent, properties);
 
   return {
     conversationId: id,
@@ -93,7 +99,7 @@ export function parseConversation(raw: Record<string, unknown>): ChatSummary | n
     chatType: classifyChatType(id),
     lastMessageTime,
     lastMessageFrom,
-    lastMessagePreview: truncatePreview(stripHtml(rawContent)),
+    lastMessagePreview: truncatePreview(systemEvent ? describeSystemEvent(systemEvent) : stripHtml(rawContent)),
   };
 }
 
