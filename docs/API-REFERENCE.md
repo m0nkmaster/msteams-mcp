@@ -1019,23 +1019,41 @@ This is a soft delete. Channel owners/moderators can delete others' messages.
   },
   "teams": [
     {
-      "threadId": "19:teamId@thread.tacv2",
+      "id": "19:teamId@thread.tacv2",
       "displayName": "Team Name",
       "description": "Team description",
       "isFavorite": false,
+      "teamSiteInformation": {
+        "groupId": "team-group-guid"
+      },
       "channels": [
         {
-          "id": "19:channelId@thread.tacv2",
+          "id": "19:teamId@thread.tacv2",
           "displayName": "General",
           "description": "Channel description",
+          "channelType": 0,
+          "isGeneral": true,
           "isFavorite": true,
-          "membershipType": "standard"
+          "groupId": "team-group-guid"
+        },
+        {
+          "id": "19:channelId@thread.tacv2",
+          "displayName": "Design",
+          "channelType": 0,
+          "isGeneral": false,
+          "isFavorite": false
         }
       ]
     }
   ]
 }
 ```
+
+**Notes:**
+- The team `id` is the General channel's conversation ID.
+- The team's group ID (used by the tags API) is in `teamSiteInformation.groupId`. Of the channels, only General carries it as `groupId`.
+- `channelType`: 0 = Standard, 1 = Private, 2 = Shared.
+- Used by `teams_list_teams` and, filtered by name, by `teams_find_channel`.
 
 ---
 

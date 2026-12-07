@@ -83,6 +83,14 @@ export interface TeamWithChannels {
   channels: ChannelSearchResult[];
 }
 
+/** A team's group ID: in teamSiteInformation, and on some channels (e.g. General). */
+function teamGroupId(team: Record<string, unknown>): string {
+  const site = team.teamSiteInformation as Record<string, unknown> | undefined;
+  const channels = Array.isArray(team.channels) ? team.channels as Array<Record<string, unknown> | null> : [];
+  return [site?.groupId, ...channels.map(c => c?.groupId)]
+    .find((id): id is string => typeof id === 'string' && id.length > 0) ?? '';
+}
+
 /**
  * Parses the Teams List API response to extract all teams and channels.
  * 
@@ -107,6 +115,7 @@ export function parseTeamsList(data: Record<string, unknown> | undefined): TeamW
     
     const channels: ChannelSearchResult[] = [];
     const channelList = t.channels as unknown[] | undefined;
+    const groupId = teamGroupId(t);
     
     if (Array.isArray(channelList)) {
       for (const channel of channelList) {
@@ -116,8 +125,6 @@ export function parseTeamsList(data: Record<string, unknown> | undefined): TeamW
         
         if (!channelId || !channelName) continue;
         
-        // Channel has groupId directly, and channelType as a number
-        const groupId = (c.groupId as string) || '';
         // Map numeric channelType to string (0=Standard, 1=Private, 2=Shared)
         const channelTypeNum = c.channelType as number | undefined;
         const channelType = channelTypeNum === 1 ? 'Private' 
@@ -137,7 +144,7 @@ export function parseTeamsList(data: Record<string, unknown> | undefined): TeamW
     }
     
     results.push({
-      teamId: threadId, // Use thread ID as team identifier
+      teamId: groupId,
       teamName: displayName,
       threadId,
       description: t.description as string | undefined,
