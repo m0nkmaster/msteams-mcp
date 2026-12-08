@@ -1664,6 +1664,26 @@ GET /api/mt/part/{region}/v2.0/me/calendars/default/calendarView
 
 ---
 
+### Answer a Meeting Invite (Graph)
+
+**Endpoint:** `POST https://graph.microsoft.com/v1.0/me/events/{eventId}/{accept|tentativelyAccept|decline}`
+
+**Auth:** Bearer (Graph token, `Calendars.ReadWrite`)
+
+**Request:**
+```json
+{ "comment": "Optional note to the organizer", "sendResponse": true }
+```
+
+**Response:** `202 Accepted` with an empty body.
+
+**Notes:**
+- The `objectId` from the calendar view above (the `id` in `teams_get_meetings`) is the Graph event `id`, so no lookup is needed.
+- For a recurring meeting that id is one occurrence. To answer the whole series, read `GET /me/events/{eventId}?$select=seriesMasterId` and answer the series master.
+- `sendResponse: false` updates your own calendar without telling the organizer.
+
+---
+
 ### Meeting Tabs
 
 **Endpoint:** `GET https://teams.microsoft.com/api/mt/part/{region}/beta/chats/{meetingThreadId}/tabs`
