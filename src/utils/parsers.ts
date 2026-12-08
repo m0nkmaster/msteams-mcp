@@ -5,6 +5,7 @@
  * Implementations are split into focused submodules:
  * - parsers-html: HTML stripping, link extraction, escaping
  * - parsers-markdown: Markdown to Teams HTML conversion
+ * - parsers-mentions: Mentions in received messages
  * - parsers-identifiers: Message links, conversation types, ID extraction, timestamps
  * - parsers-search: Teams message and email search result parsing
  * - parsers-people: People search, JWT profiles, token status
@@ -15,6 +16,7 @@
 
 export { extractLinks, stripHtml, escapeHtmlChars, sanitizeLinkUrl, type ExtractedLink } from './parsers-html.js';
 export { markdownToTeamsHtml, hasMarkdownFormatting } from './parsers-markdown.js';
+export { parseMentions, type MessageMention } from './parsers-mentions.js';
 export {
   getConversationType,
   buildMessageLink,

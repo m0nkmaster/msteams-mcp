@@ -18,6 +18,7 @@ import { formatHumanReadableDate } from './chatsvc-common.js';
 import { z } from 'zod';
 import type { RawChatsvcMessage, RawConversationResponse, RawCreateThreadResponse } from '../types/api-responses.js';
 import type { ChatFileEntry } from '../types/teams.js';
+import { parseMentions, type MessageMention } from '../utils/parsers-mentions.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -48,6 +49,8 @@ export interface ThreadMessage {
   isFromMe?: boolean;
   messageLink?: string;
   links?: ExtractedLink[];
+  /** People and groups @mentioned in the message (person, everyone, channel or tag). */
+  mentions?: MessageMention[];
   /** For channel messages: the ID of the thread root post (if this is a reply within a thread) */
   threadRootId?: string;
   /** True if this message is a reply within a channel thread (not a top-level post) */
@@ -419,6 +422,7 @@ export async function getMessage(
     isFromMe: fromMri === auth.userMri,
     messageLink,
     links: links.length > 0 ? links : undefined,
+    mentions: parseMentions(msg),
     threadRootId: isThreadReply ? rootMessageId : undefined,
     isThreadReply: isThreadReply || undefined,
     reactions,
@@ -545,6 +549,7 @@ export async function getThreadMessages(
       isFromMe: fromMri === auth.userMri,
       messageLink,
       links: links.length > 0 ? links : undefined,
+      mentions: parseMentions(msg),
       threadRootId: isThreadReply ? rootMessageId : undefined,
       isThreadReply: isThreadReply || undefined,
       reactions,
