@@ -218,13 +218,14 @@ See [CLI Usage](#cli-usage) for commands, or run `msteams` for the command list.
 ### Calendar & Meetings
 
 
-| Tool                   | Description                                                            |
-| ---------------------- | ---------------------------------------------------------------------- |
-| `teams_get_meetings`   | Get meetings from calendar (defaults to next 7 days)                   |
-| `teams_get_transcript` | Get meeting transcript (requires `threadId` from `teams_get_meetings`) |
+| Tool                       | Description                                                                          |
+| -------------------------- | ------------------------------------------------------------------------------------ |
+| `teams_get_meetings`       | Get meetings from calendar (defaults to next 7 days)                                 |
+| `teams_get_transcript`     | Get meeting transcript (requires `threadId` from `teams_get_meetings`)               |
+| `teams_respond_to_meeting` | Accept, tentatively accept or decline an invite (one occurrence or the whole series) |
 
 
-`teams_get_meetings` returns: subject, times, organiser, join URL, `threadId` for meeting chat. Use `threadId` with `teams_get_thread` to read meeting chat, or with `teams_get_transcript` to get the full transcript with speakers and timestamps.
+`teams_get_meetings` returns: subject, times, organiser, join URL, `threadId` for meeting chat. Use `threadId` with `teams_get_thread` to read meeting chat, or with `teams_get_transcript` to get the full transcript with speakers and timestamps. Its `id` is the Graph event id, which `teams_respond_to_meeting` uses to answer the invite through Microsoft Graph.
 
 ### Files
 
