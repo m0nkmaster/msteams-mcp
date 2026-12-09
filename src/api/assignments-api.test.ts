@@ -300,8 +300,11 @@ describe('Assignments regression cases', () => {
   });
 
   it('does not trigger login for permission failures', async () => {
-    mockHttp.mockResolvedValue(err(createError(ErrorCode.AUTH_REQUIRED, 'HTTP 403')));
-    expect(await listMyAssignments()).toMatchObject({ ok: false, error: { code: ErrorCode.ACCESS_DENIED, retryable: false } });
+    mockHttp.mockResolvedValue(err(createError(ErrorCode.ACCESS_DENIED, 'HTTP 403')));
+    expect(await listMyAssignments()).toMatchObject({
+      ok: false,
+      error: { code: ErrorCode.ACCESS_DENIED, retryable: false, suggestions: ['Check your permission to access this assignment'] },
+    });
     expect(invalidateAccessToken).not.toHaveBeenCalled();
   });
 
