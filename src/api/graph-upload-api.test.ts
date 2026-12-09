@@ -197,7 +197,7 @@ describe('uploadChatFile: upload session', () => {
 
   it.each([
     [ErrorCode.AUTH_EXPIRED, 'HTTP 401', ErrorCode.API_ERROR],
-    [ErrorCode.AUTH_REQUIRED, 'HTTP 403', ErrorCode.ACCESS_DENIED],
+    [ErrorCode.ACCESS_DENIED, 'HTTP 403', ErrorCode.ACCESS_DENIED],
   ])('reports a %s from the upload URL without an auth code', async (code, message, expected) => {
     mockHttp
       .mockResolvedValueOnce(response({ uploadUrl: UPLOAD_URL }))
@@ -268,7 +268,7 @@ describe('grantReadAccess', () => {
   });
 
   it.each([
-    ['policy refusal (403)', createError(ErrorCode.AUTH_REQUIRED, 'HTTP 403: sharing disabled')],
+    ['policy refusal (403)', createError(ErrorCode.ACCESS_DENIED, 'HTTP 403: sharing disabled')],
     ['rejected token (401)', createError(ErrorCode.AUTH_EXPIRED, 'HTTP 401')],
     ['throttling', createError(ErrorCode.RATE_LIMITED, 'HTTP 429')],
     ['outage', createError(ErrorCode.API_ERROR, 'HTTP 503')],

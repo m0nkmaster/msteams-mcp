@@ -69,8 +69,8 @@ describe('classifyHttpError', () => {
     expect(classifyHttpError(401)).toBe(ErrorCode.AUTH_EXPIRED);
   });
 
-  it('classifies 403 as AUTH_REQUIRED', () => {
-    expect(classifyHttpError(403)).toBe(ErrorCode.AUTH_REQUIRED);
+  it('classifies 403 as ACCESS_DENIED', () => {
+    expect(classifyHttpError(403)).toBe(ErrorCode.ACCESS_DENIED);
   });
 
   it('classifies 404 as NOT_FOUND', () => {
