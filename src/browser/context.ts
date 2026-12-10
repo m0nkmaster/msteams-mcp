@@ -28,6 +28,7 @@ import {
 import { clearRegionCache } from '../utils/auth-guards.js';
 import { extractSubstrateToken, extractSkypeSpacesToken } from '../auth/token-extractor.js';
 import { decryptStorageState } from '../auth/msal-cache-crypto.js';
+import { withSessionLock } from '../auth/session-lock.js';
 import * as log from '../utils/logger.js';
 
 export interface BrowserManager {
@@ -98,8 +99,8 @@ const INSTALL_HINTS: Record<BrowserChoice, string> = {
  * - No storageState temp file management needed
  *
  * Note: Only one process can use the profile at a time (profile lock).
- * The MCP server serialises tool calls, and token-refresh checks for an active
- * browser before attempting refresh to avoid lock contention.
+ * Token refreshes run under the session lock (auth/session-lock.ts), so two
+ * processes that share the session never open it for a refresh at once.
  *
  * @param options.headless - Run without a visible window (default: true)
  * @returns Browser manager with context and page
@@ -164,7 +165,9 @@ export async function saveAuthenticatedSession(context: BrowserContext, allowPar
   }
   if (!extractSubstrateToken(state) && !(allowPartial && extractSkypeSpacesToken(state))) return false;
   const profile = recoveryProfiles.get(context);
-  writeSessionState({ ...state, browserProfile: profile?.name });
+  // Wait for a refresh running in another process, so it cannot write its older
+  // session over this one after we save.
+  await withSessionLock(async () => writeSessionState({ ...state, browserProfile: profile?.name }));
   if (profile) profile.discardOnClose = false;
   clearTokenCache();
   // Clear cached region config so new session values are picked up

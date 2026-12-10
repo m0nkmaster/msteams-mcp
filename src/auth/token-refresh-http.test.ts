@@ -9,6 +9,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // We need to mock the session-store module
 // before importing the module under test.
+vi.mock('./session-lock.js', () => ({ withSessionLock: <T>(task: () => Promise<T>) => task() }));
 vi.mock('./session-store.js', () => ({
   readSessionState: vi.fn(),
   writeSessionState: vi.fn(),

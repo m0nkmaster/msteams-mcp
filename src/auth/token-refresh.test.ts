@@ -8,6 +8,7 @@ vi.mock('./session-store.js', () => ({
   clearTokenCache: vi.fn(),
 }));
 
+vi.mock('./session-lock.js', () => ({ withSessionLock: <T>(task: () => Promise<T>) => task() }));
 vi.mock('../browser/context.js', () => ({ createBrowserContext: vi.fn(), closeBrowser: vi.fn() }));
 vi.mock('../browser/auth.js', () => ({ ensureAuthenticated: vi.fn() }));
 
