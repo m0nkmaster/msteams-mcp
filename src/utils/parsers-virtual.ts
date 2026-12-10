@@ -4,7 +4,7 @@
 
 import type { ExtractedLink } from '../types/teams.js';
 import { extractLinks, stripHtml } from './parsers-html.js';
-import { extractActivityTimestamp, buildMessageLink, type LinkContext } from './parsers-identifiers.js';
+import { extractActivityTimestamp, buildMessageLink, extractSenderMri, type LinkContext } from './parsers-identifiers.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Virtual Conversation Parsing
@@ -54,7 +54,7 @@ export function parseVirtualConversationMessage(
   const content = msg.content as string || '';
   const contentType = messageType || 'Text';
 
-  const fromMri = msg.from as string || '';
+  const fromMri = extractSenderMri(msg.from as string | undefined);
   const displayName = msg.imdisplayname as string || msg.displayName as string;
 
   // Safe timestamp extraction - use extractActivityTimestamp pattern

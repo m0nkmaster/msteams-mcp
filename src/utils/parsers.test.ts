@@ -25,6 +25,7 @@ import {
   htmlToEmailText,
   classifyEmailType,
   extractObjectId,
+  extractSenderMri,
   buildOneOnOneConversationId,
   decodeBase64Guid,
   extractActivityTimestamp,
@@ -616,6 +617,27 @@ describe('extractObjectId', () => {
   });
 });
 
+describe('extractSenderMri', () => {
+  it.each([
+    {
+      name: 'contacts URL',
+      from: 'https://teams.microsoft.com/api/chatsvc/emea/v1/users/ME/contacts/8:orgid:ab76f827-27e2-4c67-a765-f1a53145fa24',
+      expected: '8:orgid:ab76f827-27e2-4c67-a765-f1a53145fa24',
+    },
+    {
+      name: 'contacts URL with a regional host',
+      from: 'https://emea.ng.msg.teams.microsoft.com/v1/users/ME/contacts/8:orgid:93qkaTtFGWpUHjyRafgdhg==',
+      expected: '8:orgid:93qkaTtFGWpUHjyRafgdhg==',
+    },
+    { name: 'bare MRI', from: '8:orgid:ab76f827-27e2-4c67-a765-f1a53145fa24', expected: '8:orgid:ab76f827-27e2-4c67-a765-f1a53145fa24' },
+    { name: 'bot MRI', from: '28:bot-id', expected: '28:bot-id' },
+    { name: 'empty string', from: '', expected: '' },
+    { name: 'missing', from: undefined, expected: '' },
+  ])('$name', ({ from, expected }) => {
+    expect(extractSenderMri(from)).toBe(expected);
+  });
+});
+
 describe('buildOneOnOneConversationId', () => {
   const userId1 = 'ab76f827-27e2-4c67-a765-f1a53145fa24';
   const userId2 = '5817f485-f870-46eb-bbc4-de216babac62';
@@ -1187,6 +1209,19 @@ describe('parseVirtualConversationMessage', () => {
     expect(result!.sourceConversationId).toBe('19:abc@thread.tacv2');
     expect(result!.sourceReferenceId).toBe('1705760000000');
     expect(result!.sender.displayName).toBe('John Smith');
+  });
+
+  it('takes the sender MRI from a contacts URL', () => {
+    const msg = {
+      id: '1705760000000',
+      messagetype: 'Text',
+      content: 'Hello',
+      from: 'https://teams.microsoft.com/api/chatsvc/emea/v1/users/ME/contacts/8:orgid:user-guid',
+      originalarrivaltime: '2026-01-20T12:00:00.000Z',
+      clumpId: '19:abc@thread.tacv2',
+      secondaryReferenceId: 'T_19:abc@thread.tacv2_M_1705760000000',
+    };
+    expect(parseVirtualConversationMessage(msg, savedPattern)?.sender.mri).toBe('8:orgid:user-guid');
   });
 
   it('parses a followed thread reference', () => {
