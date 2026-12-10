@@ -27,16 +27,21 @@ import {
 } from './token-extractor.js';
 import { clearTokenCache } from './session-store.js';
 import { refreshTokensViaHttp, type OnDemandResource } from './token-refresh-http.js';
+import { withSessionLock } from './session-lock.js';
 import { createBrowserContext, closeBrowser } from '../browser/context.js';
 import { ensureAuthenticated } from '../browser/auth.js';
 import * as log from '../utils/logger.js';
 
-/** Serialize refreshes because both HTTP and browser flows replace session state. */
+/**
+ * Serialize refreshes because both HTTP and browser flows replace session state.
+ * The session lock does the same across processes that share the session.
+ */
 let refreshQueue: Promise<unknown> = Promise.resolve();
 let coreRefresh: Promise<Result<void>> | undefined;
 
 function serializeRefresh<T>(refresh: () => Promise<T>): Promise<T> {
-  const pending = refreshQueue.then(refresh, refresh);
+  const locked = () => withSessionLock(refresh);
+  const pending = refreshQueue.then(locked, locked);
   refreshQueue = pending.then(() => undefined, () => undefined);
   return pending;
 }

@@ -8,6 +8,7 @@ import { createBrowserContext } from '../browser/context.js';
 
 vi.mock('./token-refresh-http.js', () => ({ refreshTokensViaHttp: vi.fn() }));
 vi.mock('./token-extractor.js', () => ({ extractSubstrateToken: vi.fn(), getValidAssignmentsToken: vi.fn() }));
+vi.mock('./session-lock.js', () => ({ withSessionLock: <T>(task: () => Promise<T>) => task() }));
 vi.mock('./session-store.js', () => ({ clearTokenCache: vi.fn() }));
 vi.mock('../browser/context.js', () => ({ createBrowserContext: vi.fn(async () => ({ page: {}, context: {} })), closeBrowser: vi.fn() }));
 vi.mock('../browser/auth.js', () => ({ ensureAuthenticated: vi.fn() }));
