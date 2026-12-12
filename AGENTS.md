@@ -308,6 +308,7 @@ Conversation ID patterns: channels `19:xxx@thread.tacv2`; meetings `19:meeting_x
 - **Virtual conversations**: IDs like `48:saved`, `48:threads`, `48:mentions`, `48:notifications`, `48:notes` aggregate across conversations; messages include `clumpId` for the source.
 - **User ID formats**: `extractObjectId()` in `parsers.ts` handles raw GUIDs, MRIs (`8:orgid:...`), tenant-suffixed IDs, base64 GUIDs (little-endian), and Skype IDs.
 - **Deleted messages**: returned with empty `content` and a `deletetime` property; filtered out in `getThreadMessages()` to avoid phantom "empty" messages.
+- **Images and files in messages**: pictures, emoji and GIFs are `<img>` tags in the content (`itemtype` `AMSImage`, `Emoji` or `CustomEmoji`; GIFs come from giphy.com). `stripHtml()` turns them into text (`[image]`, the emoji itself, `:name:`, `[GIF: title]`). Attached files are not in the content but in `properties.files`; `parseMessageFiles()` (`parsers-files.ts`) returns them as `files`, with a URL that `teams_download_file` accepts.
 - **Message ordering**: chatsvc can return its newest page first even with `startTime`. Follow `_metadata.backwardLink` to reach older messages. `getThreadMessages()` defaults to `order: 'desc'` but accepts `'asc'` for chronological reading.
 
 ### Chat file attachments

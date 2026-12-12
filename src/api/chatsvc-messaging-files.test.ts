@@ -3,7 +3,7 @@ import { httpRequest } from '../utils/http.js';
 import { requireMessageAuthWithConfig } from '../utils/auth-guards.js';
 import { ok } from '../types/result.js';
 import { ErrorCode } from '../types/errors.js';
-import { sendMessage } from './chatsvc-messaging.js';
+import { sendMessage, getMessage, getThreadMessages } from './chatsvc-messaging.js';
 import type { ChatFileEntry } from '../types/teams.js';
 
 vi.mock('../utils/http.js', () => ({ httpRequest: vi.fn() }));
@@ -48,5 +48,41 @@ describe('sendMessage with files', () => {
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.code).toBe(ErrorCode.INVALID_INPUT);
     expect(mockHttp).not.toHaveBeenCalled();
+  });
+});
+
+describe('reading messages with files and images', () => {
+  const RAW = {
+    id: '1700000000001',
+    messagetype: 'RichText/Html',
+    content: '<p><img itemtype="http://schema.skype.com/AMSImage" src="https://us-api.asm.skype.com/v1/objects/0-eus-d1-abc/views/imgo" alt="image"></p>',
+    from: '8:orgid:ana',
+    imdisplayname: 'Ana',
+    originalarrivaltime: '2026-06-30T10:00:00Z',
+    properties: { files: JSON.stringify([{ ...FILE, fileType: 'txt', objectUrl: 'https://contoso-my.sharepoint.com/personal/ana/Documents/a.txt' }]) },
+  };
+  const EXPECTED_FILES = [{ name: 'a.txt', type: 'txt', url: 'https://contoso-my.sharepoint.com/personal/ana/Documents/a.txt' }];
+
+  it('getThreadMessages returns the image as text and the files', async () => {
+    mockHttp.mockResolvedValue(ok({ status: 200, headers: new Headers(), data: { messages: [RAW] } }));
+    const result = await getThreadMessages('19:chat@thread.v2');
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.messages[0].content).toBe('[image]');
+    expect(result.value.messages[0].files).toEqual(EXPECTED_FILES);
+  });
+
+  it('getMessage returns the files', async () => {
+    mockHttp.mockResolvedValue(ok({ status: 200, headers: new Headers(), data: RAW }));
+    const result = await getMessage('19:chat@thread.v2', '1700000000001');
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.files).toEqual(EXPECTED_FILES);
+  });
+
+  it('leaves files out when the message has none', async () => {
+    mockHttp.mockResolvedValue(ok({ status: 200, headers: new Headers(), data: { ...RAW, properties: {} } }));
+    const result = await getMessage('19:chat@thread.v2', '1700000000001');
+    expect(result.ok && result.value.files).toBeUndefined();
   });
 });

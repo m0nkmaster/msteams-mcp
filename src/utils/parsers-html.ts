@@ -44,11 +44,38 @@ export function extractLinks(html: string): ExtractedLink[] {
   return links;
 }
 
+/** Reads one attribute value from an HTML start tag. */
+function getAttribute(tag: string, name: string): string | undefined {
+  const match = tag.match(new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i'));
+  return match ? (match[1] ?? match[2]) : undefined;
+}
+
 /**
- * Strips HTML tags from content for display.
+ * Text for an <img> in a Teams message, so stripping tags does not lose it:
+ * - Emoji (`itemtype` .../Emoji): its alt text, which is the emoji itself
+ * - Custom emoji (.../CustomEmoji): `:name:`
+ * - GIF (Giphy): `[GIF: title]`
+ * - Other images, like pasted pictures (.../AMSImage): `[image]`, or
+ *   `[image: alt]` when the alt text says more than "image"
+ */
+function imageToText(tag: string): string {
+  const itemtype = getAttribute(tag, 'itemtype') ?? '';
+  const alt = (getAttribute(tag, 'alt') ?? '').replace(/</g, '&lt;').replace(/>/g, '&gt;').trim();
+  if (itemtype.endsWith('/Emoji')) return alt;
+  if (itemtype.endsWith('/CustomEmoji')) return alt ? `:${alt}:` : '';
+  const src = getAttribute(tag, 'src') ?? '';
+  const label = /giphy/i.test(itemtype) || /^https:\/\/[^/]*giphy\.com\//i.test(src) ? 'GIF' : 'image';
+  return alt && alt.toLowerCase() !== 'image' ? `[${label}: ${alt}]` : `[${label}]`;
+}
+
+/**
+ * Strips HTML tags from content for display. Images, emoji and GIFs become
+ * text (see imageToText), so a message with only a picture is not empty.
  */
 export function stripHtml(html: string): string {
-  return decodeHtmlEntities(html.replace(/<[^>]*>/g, ' '))
+  return decodeHtmlEntities(html
+    .replace(/<img\b[^>]*>/gi, tag => ` ${imageToText(tag)} `)
+    .replace(/<[^>]*>/g, ' '))
     .replace(/\s+/g, ' ')
     .trim();
 }
