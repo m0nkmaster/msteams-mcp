@@ -95,6 +95,49 @@ describe('stripHtml', () => {
   it('returns empty string for empty input', () => {
     expect(stripHtml('')).toBe('');
   });
+
+  describe('images', () => {
+    const SKYPE = 'http://schema.skype.com';
+    it.each([
+      {
+        name: 'emoji becomes the emoji itself',
+        html: `<p>Thanks <img itemscope="" itemtype="${SKYPE}/Emoji" itemid="smile" src="https://statics.teams.cdn.office.net/emoticons/smile/default/20_f.png" alt="&#128578;" title="Smile"></p>`,
+        expected: 'Thanks \u{1F642}',
+      },
+      {
+        name: 'custom emoji becomes :name:',
+        html: `<p><img itemtype="${SKYPE}/CustomEmoji" itemid="0-wus-d1-abc" src="https://us-prod.asyncgw.teams.microsoft.com/v1/objects/0-wus-d1-abc/views/imgt2_anim" alt="partyparrot"></p>`,
+        expected: ':partyparrot:',
+      },
+      {
+        name: 'GIF keeps its title',
+        html: '<p><img alt="Happy Dance GIF" src="https://media4.giphy.com/media/v1.abc/giphy.gif" width="300" height="200"></p>',
+        expected: '[GIF: Happy Dance GIF]',
+      },
+      {
+        name: 'pasted image with the generic alt',
+        html: `<p>See below</p><p><img itemtype="${SKYPE}/AMSImage" id="x_0" src="https://us-api.asm.skype.com/v1/objects/0-eus-d1-abc/views/imgo" alt="image" width="250" height="100"></p>`,
+        expected: 'See below [image]',
+      },
+      {
+        name: 'pasted image without alt',
+        html: `<p><img itemscope="png" itemtype="${SKYPE}/AMSImage" src="https://us-api.asm.skype.com/v1/objects/0-eus-d1-abc/views/imgo"></p>`,
+        expected: '[image]',
+      },
+      {
+        name: 'image with a file name as alt',
+        html: `<img itemtype="${SKYPE}/AMSImage" alt='screenshot.png' src="https://us-api.asm.skype.com/v1/objects/0-eus-d1-abc/views/imgo">`,
+        expected: '[image: screenshot.png]',
+      },
+      {
+        name: 'alt with markup characters stays text',
+        html: '<img src="https://example.com/a.png" alt="a &lt;b&gt; c">',
+        expected: '[image: a <b> c]',
+      },
+    ])('$name', ({ html, expected }) => {
+      expect(stripHtml(html)).toBe(expected);
+    });
+  });
 });
 
 describe('extractLinks', () => {

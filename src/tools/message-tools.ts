@@ -1143,6 +1143,7 @@ async function handleGetMessage(
       isThreadReply: msg.isThreadReply,
       reactions: msg.reactions,
       reactionSummary: msg.reactionSummary,
+      files: msg.files,
     },
   };
 }

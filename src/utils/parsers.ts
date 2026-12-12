@@ -8,6 +8,7 @@
  * - parsers-identifiers: Message links, conversation types, ID extraction, timestamps
  * - parsers-search: Teams message and email search result parsing
  * - parsers-people: People search, JWT profiles, token status
+ * - parsers-files: File attachments in received messages
  * - parsers-channels: Channel and team list parsing
  * - parsers-virtual: Virtual conversation messages and transcript formatting
  * - parsers-reactions: Emoji reaction parsing from raw messages
@@ -46,6 +47,7 @@ export {
   type PersonSearchResult,
   type UserProfile,
 } from './parsers-people.js';
+export { parseMessageFiles, type MessageFile } from './parsers-files.js';
 export {
   parseChannelSuggestion,
   parseChannelResults,
