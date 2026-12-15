@@ -304,6 +304,7 @@ Conversation ID patterns: channels `19:xxx@thread.tacv2`; meetings `19:meeting_x
 ### API internals
 
 - **Conversation types**: chatsvc returns `threadType` (`topic`, `space`, `meeting`, `chat`) and `productThreadType` (`TeamsStandardChannel`, `TeamsTeam`, `TeamsPrivateChannel`, `Meeting`, `Chat`, `OneOnOne`). See `docs/API-REFERENCE.md`.
+- **Edited messages**: an edited message has `properties.edittime` (ms since the epoch); `messageEditedAt()` returns it as `editedAt`. The message `version` is not an edit marker: it changes on any update, reactions included. With `startTime`, chatsvc returns every message changed since then (by `version`, pages still ordered by ID), so older messages that were edited or got a reaction come back after the new ones.
 - **Chats without a topic**: the conversation list carries no member names. `teams_list_chats` names 1:1 chats from the other member in the conversation ID and group chats from the thread roster (`/v1/threads/{id}`), with one `fetchShortProfile` call for all the names.
 - **Virtual conversations**: IDs like `48:saved`, `48:threads`, `48:mentions`, `48:notifications`, `48:notes` aggregate across conversations; messages include `clumpId` for the source.
 - **User ID formats**: `extractObjectId()` in `parsers.ts` handles raw GUIDs, MRIs (`8:orgid:...`), tenant-suffixed IDs, base64 GUIDs (little-endian), and Skype IDs.
