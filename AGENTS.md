@@ -309,6 +309,7 @@ Conversation ID patterns: channels `19:xxx@thread.tacv2`; meetings `19:meeting_x
 - **User ID formats**: `extractObjectId()` in `parsers.ts` handles raw GUIDs, MRIs (`8:orgid:...`), tenant-suffixed IDs, base64 GUIDs (little-endian), and Skype IDs.
 - **Deleted messages**: returned with empty `content` and a `deletetime` property; filtered out in `getThreadMessages()` to avoid phantom "empty" messages.
 - **Message ordering**: chatsvc can return its newest page first even with `startTime`. Follow `_metadata.backwardLink` to reach older messages. `getThreadMessages()` defaults to `order: 'desc'` but accepts `'asc'` for chronological reading.
+- **Quote-replies**: a chat reply that quotes another message starts with `<blockquote itemtype="http://schema.skype.com/Reply" itemid="<quoted message id>">` holding the author (`itemprop="mri"`, MRI in `itemid`), `time` and `preview`; `properties.qtdMsgs` carries the same id. `splitQuotedReply()` (`utils/parsers-quotes.ts`) takes the quote out of `content` and returns it as `quotedMessage` (`quotedMessageId` in `teams_get_new_messages`). Some clients write the placeholder "Display Name" as the author, so missing names are resolved from the MRI.
 
 ### Chat file attachments
 
