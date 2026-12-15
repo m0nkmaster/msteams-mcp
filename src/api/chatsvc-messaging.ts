@@ -17,6 +17,7 @@ import { SELF_CHAT_ID, MRI_ORGID_PREFIX, DEFAULT_WAIT_SECONDS, DEFAULT_WAIT_INTE
 import { formatHumanReadableDate } from './chatsvc-common.js';
 import { z } from 'zod';
 import type { RawChatsvcMessage, RawConversationResponse, RawCreateThreadResponse } from '../types/api-responses.js';
+import { splitQuotedReply, type QuotedMessage } from '../utils/parsers-quotes.js';
 import type { ChatFileEntry } from '../types/teams.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -43,6 +44,8 @@ export interface ThreadMessage {
   timestamp: string;
   /** Human-readable date with day of week, e.g., "Friday, January 30, 2026, 10:45 AM UTC" */
   when?: string;
+  /** For a quote-reply: the message it quotes. The quote is not part of content. */
+  quotedMessage?: QuotedMessage;
   conversationId: string;
   clientMessageId?: string;
   isFromMe?: boolean;
@@ -374,7 +377,8 @@ export async function getMessage(
     ));
   }
 
-  const content = msg.content || '';
+  const { content, quotedMessage } = splitQuotedReply(msg.content || '');
+  await fillQuotedSenderNames(quotedMessage ? [quotedMessage] : []);
   const contentType = msg.messagetype || 'Text';
   const fromMri = msg.from || '';
   const displayName = msg.imdisplayname || msg.displayName;
@@ -414,6 +418,7 @@ export async function getMessage(
     },
     timestamp,
     when: when || undefined,
+    quotedMessage,
     conversationId,
     clientMessageId: msg.clientmessageid,
     isFromMe: fromMri === auth.userMri,
@@ -496,7 +501,7 @@ export async function getThreadMessages(
     const id = msg.id || msg.originalarrivaltime;
     if (!id) continue;
 
-    const content = msg.content || '';
+    const { content, quotedMessage } = splitQuotedReply(msg.content || '');
     const contentType = msg.messagetype || 'Text';
 
     const fromMri = msg.from || '';
@@ -540,6 +545,7 @@ export async function getThreadMessages(
       },
       timestamp,
       when: when || undefined,
+      quotedMessage,
       conversationId,
       clientMessageId: msg.clientmessageid,
       isFromMe: fromMri === auth.userMri,
@@ -558,6 +564,8 @@ export async function getThreadMessages(
   const allReactions = messages.flatMap(m => m.reactions ?? []);
   await enrichReactionNamesFromProfiles(allReactions);
 
+  await fillQuotedSenderNames(messages.flatMap(m => m.quotedMessage ? [m.quotedMessage] : []));
+
   // Sort by timestamp - default to newest-first (desc) for "what's latest" use cases
   const order = options.order ?? 'desc';
   if (order === 'asc') {
@@ -573,6 +581,21 @@ export async function getThreadMessages(
     messages,
     olderCursor,
   });
+}
+
+/**
+ * Fills in quoted authors whose name the quote does not carry (some clients
+ * write a "Display Name" placeholder), in one fetchShortProfile batch.
+ */
+async function fillQuotedSenderNames(quotes: QuotedMessage[]): Promise<void> {
+  const unnamed = quotes.flatMap(q => q.sender && !q.sender.displayName ? [q.sender] : []);
+  if (unnamed.length === 0) return;
+
+  const names = await resolveNames([...new Set(unnamed.map(sender => sender.mri))]);
+  for (const sender of unnamed) {
+    const name = names.get(sender.mri);
+    if (name) sender.displayName = name;
+  }
 }
 
 /**
