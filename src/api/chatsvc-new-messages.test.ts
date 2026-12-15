@@ -196,6 +196,15 @@ describe('parseNewMessage', () => {
     expect(item?.sentAt).toBe(new Date(1760000000123).toISOString());
   });
 
+  it('says when a message was edited', () => {
+    const item = parseNewMessage(
+      { id: '1760000000123', messagetype: 'Text', content: 'hi', from: '8:orgid:alice', properties: { edittime: 1760000090000 } },
+      context
+    );
+
+    expect(item?.editedAt).toBe(new Date(1760000090000).toISOString());
+  });
+
   it('skips system, control, thread-activity and deleted messages', () => {
     expect(parseNewMessage({ id: '1', messagetype: 'Control/Typing' }, context)).toBeNull();
     expect(parseNewMessage({ id: '1', messagetype: 'ThreadActivity/AddMember' }, context)).toBeNull();

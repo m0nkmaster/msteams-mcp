@@ -41,6 +41,8 @@ export interface ThreadMessage {
     displayName?: string;
   };
   timestamp: string;
+  /** When the message was last edited (ISO 8601); absent if it never was. */
+  editedAt?: string;
   /** Human-readable date with day of week, e.g., "Friday, January 30, 2026, 10:45 AM UTC" */
   when?: string;
   conversationId: string;
@@ -413,6 +415,7 @@ export async function getMessage(
       displayName,
     },
     timestamp,
+    editedAt: messageEditedAt(msg),
     when: when || undefined,
     conversationId,
     clientMessageId: msg.clientmessageid,
@@ -539,6 +542,7 @@ export async function getThreadMessages(
         displayName,
       },
       timestamp,
+      editedAt: messageEditedAt(msg),
       when: when || undefined,
       conversationId,
       clientMessageId: msg.clientmessageid,
@@ -603,6 +607,16 @@ export function cursorFromBackwardLink(backwardLink: string | undefined): string
   } catch {
     return undefined;
   }
+}
+
+/**
+ * When a message was last edited (ISO 8601), from chatsvc's
+ * `properties.edittime` (ms since the epoch); undefined if it never was.
+ * `version` is no substitute: it also changes when someone reacts.
+ */
+export function messageEditedAt(message: RawChatsvcMessage): string | undefined {
+  const editedMs = Number(message.properties?.edittime);
+  return editedMs > 0 && editedMs <= 8.64e15 ? new Date(editedMs).toISOString() : undefined;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
