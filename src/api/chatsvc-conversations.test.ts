@@ -8,11 +8,13 @@ import { requireMessageAuthWithConfig } from '../utils/auth-guards.js';
 import { resolveNames } from './profile-api.js';
 import { ok, err } from '../types/result.js';
 import { ErrorCode, createError } from '../types/errors.js';
-import { parseConversation, formatMemberNames, getConversations } from './chatsvc-conversations.js';
+import { parseConversation, formatMemberNames, getConversations, classifyChatType, type ChatType } from './chatsvc-conversations.js';
+import { getMyTeamsAndChannels } from './csa-api.js';
 
 vi.mock('../utils/http.js', () => ({ httpRequest: vi.fn() }));
 vi.mock('../utils/auth-guards.js', () => ({ requireMessageAuthWithConfig: vi.fn() }));
 vi.mock('./profile-api.js', () => ({ resolveNames: vi.fn() }));
+vi.mock('./csa-api.js', () => ({ getMyTeamsAndChannels: vi.fn() }));
 
 const mockHttp = vi.mocked(httpRequest);
 const mockResolveNames = vi.mocked(resolveNames);
@@ -172,5 +174,78 @@ describe('getConversations display names', () => {
     const result = await listWithNames();
 
     expect(result.ok && result.value.conversations[0]).not.toHaveProperty('displayName');
+  });
+});
+
+describe('classifyChatType', () => {
+  type Case = { name: string; id: string; threadProperties?: Record<string, unknown>; want: ChatType };
+
+  it.each<Case>([
+    { name: 'an old channel', id: '19:abc@thread.skype', threadProperties: { threadType: 'topic', productThreadType: 'TeamsStandardChannel' }, want: 'channel' },
+    { name: 'an old team General channel', id: '19:team@thread.skype', threadProperties: { threadType: 'space', productThreadType: 'TeamsTeam' }, want: 'channel' },
+    { name: 'an old group chat', id: '19:grp@thread.skype', threadProperties: { threadType: 'chat', productThreadType: 'Chat' }, want: 'group' },
+    { name: 'a group chat', id: '19:grp@thread.v2', threadProperties: { threadType: 'chat', productThreadType: 'Chat' }, want: 'group' },
+    { name: 'a 1:1 chat', id: '19:aaa_bbb@unq.gbl.spaces', threadProperties: { threadType: 'chat', productThreadType: 'OneToOneChat' }, want: 'oneOnOne' },
+    { name: 'a meeting chat', id: '19:meeting_x@thread.v2', threadProperties: { threadType: 'meeting', productThreadType: 'Meeting' }, want: 'meeting' },
+    { name: 'a channel ID without thread properties', id: '19:abc@thread.tacv2', want: 'channel' },
+    { name: 'an old ID without thread properties', id: '19:abc@thread.skype', want: 'chat' },
+    { name: 'the notes stream', id: '48:notes', threadProperties: { threadType: 'streamofnotes', productThreadType: 'StreamOfNotes' }, want: 'chat' },
+  ])('classifies $name as $want', ({ id, threadProperties, want }) => {
+    expect(classifyChatType(id, threadProperties)).toBe(want);
+  });
+});
+
+describe('getConversations channel names', () => {
+  const mockTeams = vi.mocked(getMyTeamsAndChannels);
+  const GENERAL = '19:team@thread.skype';
+  const CHANNEL = '19:design@thread.skype';
+  const channel = (channelId: string, channelName: string) =>
+    ({ channelId, channelName, teamName: 'Product', teamId: 'group-guid', channelType: 'Standard', isMember: true });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(requireMessageAuthWithConfig).mockReturnValue(ok({
+      auth: { skypeToken: 'skype', authToken: 'auth', userMri: SELF },
+      region: 'emea',
+      baseUrl: 'https://teams.microsoft.com',
+    }));
+    mockResolveNames.mockResolvedValue(new Map());
+    mockHttp.mockResolvedValue(ok({ status: 200, headers: new Headers(), data: { conversations: [
+      { id: GENERAL, threadProperties: { threadType: 'space', productThreadType: 'TeamsTeam', spaceThreadTopic: 'Product' } },
+      { id: CHANNEL, threadProperties: { threadType: 'topic', productThreadType: 'TeamsStandardChannel', topic: 'Design' } },
+    ] } }));
+  });
+
+  it('adds the team name, and names the General channel', async () => {
+    mockTeams.mockResolvedValue(ok({ teams: [{ teamId: GENERAL, teamName: 'Product', threadId: GENERAL, channels: [channel(GENERAL, 'General'), channel(CHANNEL, 'Design')] }] }));
+
+    const result = await getConversations({ includeDisplayNames: true });
+
+    expect(result.ok && result.value.conversations.map(({ chatType, topic, displayName, teamName }) => ({ chatType, topic, displayName, teamName }))).toEqual([
+      { chatType: 'channel', topic: '', displayName: 'General', teamName: 'Product' },
+      { chatType: 'channel', topic: 'Design', displayName: undefined, teamName: 'Product' },
+    ]);
+    expect(mockTeams).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the names unset when the teams list cannot be read', async () => {
+    mockTeams.mockResolvedValue(err(createError(ErrorCode.API_ERROR, 'HTTP 500')));
+
+    const result = await getConversations({ includeDisplayNames: true });
+
+    expect(result.ok && result.value.conversations.map(c => [c.chatType, c.displayName, c.teamName])).toEqual([
+      ['channel', undefined, undefined],
+      ['channel', undefined, undefined],
+    ]);
+  });
+
+  it('does not read the teams list when there is no channel', async () => {
+    mockHttp.mockResolvedValue(ok({ status: 200, headers: new Headers(), data: { conversations: [
+      { id: '19:meeting_x@thread.v2', threadProperties: { threadType: 'meeting', topic: 'Sync' } },
+    ] } }));
+
+    await getConversations({ includeDisplayNames: true });
+
+    expect(mockTeams).not.toHaveBeenCalled();
   });
 });

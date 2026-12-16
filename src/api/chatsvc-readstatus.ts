@@ -9,6 +9,7 @@ import { CHATSVC_API, getSkypeAuthHeaders } from '../utils/api-config.js';
 import { type Result, ok } from '../types/result.js';
 import { requireMessageAuthWithConfig } from '../utils/auth-guards.js';
 import type { RawConsumptionHorizonsResponse } from '../types/api-responses.js';
+import { classifyChatType } from './chatsvc-conversations.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -285,7 +286,7 @@ export async function getUnreadConversations(): Promise<Result<UnreadConversatio
     const lastMsgTime = parseInt(lastMsg.id, 10);
     if (isNaN(lastMsgTime)) continue;
     const fromMe = lastMsg.from?.includes(auth.userMri);
-    const isChannel = tp.threadType === 'channel' || (c.id as string).includes('@thread.tacv2');
+    const isChannel = classifyChatType(c.id as string, tp) === 'channel';
     const displayName = tp.topic || lastMsg.imdisplayname;
 
     const horizon = props.consumptionhorizon;
