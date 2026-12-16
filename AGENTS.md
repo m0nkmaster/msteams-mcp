@@ -45,6 +45,7 @@ src/
 │   ├── chatsvc-api.ts    # Barrel file re-exporting all chatsvc sub-modules
 │   ├── chatsvc-common.ts # Shared utilities (date formatting)
 │   ├── chatsvc-messaging.ts # Send, edit, delete, threads, 1:1/group chat
+│   ├── chatsvc-quote-reply.ts # Quote-replies for teams_send_message (Reply blockquote + properties.qtdMsgs)
 │   ├── chatsvc-conversations.ts # Recent conversation list with last-message preview
 │   ├── chatsvc-new-messages.ts # New-message polling across conversations (opaque cursor)
 │   ├── chatsvc-activity.ts  # Activity feed (mentions, reactions, replies)
