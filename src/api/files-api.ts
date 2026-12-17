@@ -10,6 +10,7 @@ import { type Result, ok, err } from '../types/result.js';
 import { ErrorCode, createError } from '../types/errors.js';
 import { requireSubstrateTokenAsync, requireMessageAuth, getTenantId, handleSubstrateError } from '../utils/auth-guards.js';
 import { extractObjectId } from '../utils/parsers.js';
+import { isSharingLink } from './graph-files-api.js';
 import { DEFAULT_FILES_PAGE_SIZE } from '../constants.js';
 import { DEFAULT_SUBSTRATE_BASE_URL } from '../utils/api-config.js';
 import type { RawAllFilesResponse } from '../types/api-responses.js';
@@ -28,6 +29,12 @@ export interface SharedFile {
   fileExtension?: string;
   /** URL to access the file or link. For files, this is the SharePoint/OneDrive URL. */
   webUrl?: string;
+  /**
+   * Sharing link of a file shared in a chat (`https://…/:b:/g/…`), the link Teams
+   * opens. Download this one: a file in another person's OneDrive may refuse its
+   * webUrl until you have opened it once.
+   */
+  shareUrl?: string;
   /** File size in bytes (for files). */
   fileSize?: number;
   /** Display name of the person who shared the item. */
@@ -154,11 +161,14 @@ export async function getSharedFiles(
       // FileUrl is the SharePoint URL for uploaded files; WebUrl is often null for chat uploads
       const fileUrl = fileData?.FileUrl ?? fileData?.WebUrl;
       const previewUrl = fileData?.PreviewUrl;
+      // For chat uploads WebUrl is the sharing link (it may also be missing).
+      const shareUrl = isSharingLink(fileData?.WebUrl) ? fileData.WebUrl : undefined;
       files.push({
         itemType: 'File',
         fileName: fileData?.FileName,
         fileExtension: fileData?.FileExtension,
         webUrl: fileUrl || undefined,
+        ...(shareUrl && shareUrl !== fileUrl ? { shareUrl } : {}),
         fileSize: fileData?.SizeInBytes,
         sharedBy: item.SharedByDisplayName,
         sharedByEmail: item.SharedBySmtp,

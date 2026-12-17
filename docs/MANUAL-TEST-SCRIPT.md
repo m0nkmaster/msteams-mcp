@@ -187,7 +187,7 @@ When reading channel messages with `teams_get_thread`:
 1. teams_get_favorites or teams_find_channel → get a conversationId
 2. teams_get_shared_files conversationId="..." → list files with names, URLs, sizes, who shared them
 3. Use skipToken from response to paginate if there are more files
-4. teams_download_file url="<a File item's webUrl>" outputPath="/tmp/file.docx" → saved file with size and SHA-256
+4. teams_download_file url="<a File item's shareUrl, or its webUrl>" outputPath="/tmp/file.docx" → saved file with size and SHA-256
 5. Repeat step 4 with the same outputPath → must fail (never overwrites)
 ```
 
