@@ -1138,6 +1138,7 @@ async function handleGetMessage(
       conversationId: msg.conversationId,
       isFromMe: msg.isFromMe,
       messageLink: msg.messageLink,
+      cards: msg.cards,
       links: msg.links,
       threadRootId: msg.threadRootId,
       isThreadReply: msg.isThreadReply,
