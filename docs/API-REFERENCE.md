@@ -1538,6 +1538,8 @@ Look in MSAL localStorage for an accesstoken entry where `target` includes `api.
 isAppointment eq false and isAllDayEvent eq false and isCancelled eq false
 ```
 
+Without `isAllDayEvent eq false`, the response also has all-day events (`isAllDayEvent: true`). They come as midnight UTC of their date (`2026-12-25T00:00:00+00:00` to `2026-12-26T00:00:00+00:00`), so use only the date: in the Americas that time is the day before.
+
 **Recommended Select Fields:**
 
 ```
