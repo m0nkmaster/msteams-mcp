@@ -267,6 +267,9 @@ const GRAPH_BASE_URL = 'https://graph.microsoft.com/v1.0';
 
 /** Microsoft Graph endpoints (mail, OneDrive). Uses the Teams client's own Graph token. */
 export const GRAPH_API = {
+  /** Events in the signed-in user's calendar. */
+  events: `${GRAPH_BASE_URL}/me/events`,
+
   /** A single message in the signed-in user's mailbox. */
   message: (id: string) =>
     `https://graph.microsoft.com/v1.0/me/messages/${encodeURIComponent(id)}`,

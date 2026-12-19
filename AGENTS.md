@@ -30,6 +30,7 @@ src/
 │   ├── message-tools.ts  # Messaging, favourites, save/unsave tools
 │   ├── people-tools.ts   # People search and profile tools
 │   ├── meeting-tools.ts  # Calendar and meeting tools
+│   ├── calendar-tools.ts # One meeting in detail and calendar changes (Microsoft Graph)
 │   ├── file-tools.ts     # Shared files and file download tools
 │   ├── tag-tools.ts      # Channel tag tools
 │   ├── assignment-tools.ts # EDU Assignments tools (list, get with attachments, submission actions)
@@ -53,6 +54,7 @@ src/
 │   ├── chatsvc-readstatus.ts # Consumption horizons, mark as read, unread
 │   ├── csa-api.ts        # Favorites API (CSA)
 │   ├── calendar-api.ts   # Calendar/meetings API
+│   ├── graph-events-api.ts # Event attendees, series and changes via Microsoft Graph /me/events
 │   ├── transcript-api.ts # Meeting transcripts (Substrate WorkingSetFiles)
 │   ├── files-api.ts      # Shared files (Substrate AllFiles)
 │   ├── tags-api.ts       # Channel tags (mt/part teams/{groupId}/tags)
@@ -149,6 +151,7 @@ Different Teams APIs use different auth mechanisms:
 | **Messaging / Threads** (chatsvc) | `skypetoken_asm` cookie | `extractMessageAuth()` |
 | **Favorites** (csa/conversationFolders) | CSA token from MSAL + `skypetoken_asm` | `extractCsaToken()` + `extractMessageAuth()` |
 | **Calendar** (mt/part/calendarView) | Skype Spaces token + `skypetoken_asm` | `extractSkypeSpacesToken()` |
+| **Calendar details and changes** (Graph `/me/events`) | Teams client's Graph JWT (`Calendars.ReadWrite`); ids are the `objectId` of calendarView | `requireGraphTokenAsync()` |
 | **Transcripts** (Substrate WorkingSetFiles; fallback: meeting chat recording message's `amsTranscript` WebVTT link on the Teams async media gateway) | Substrate JWT + `Prefer` header; fallback `Authorization: skype_token …` | `getValidSubstrateToken()`, `extractMessageAuth()` |
 | **Files** (Substrate AllFiles) | Substrate JWT + message auth for user MRI | `getValidSubstrateToken()` + `extractMessageAuth()` |
 | **Profiles** (mt/part fetchShortProfile) | Skype Spaces token + `skypetoken_asm` | `requireSkypeSpacesAuthWithConfig()` |
