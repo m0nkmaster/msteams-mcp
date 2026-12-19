@@ -13,6 +13,7 @@ import {
   parseSearchResults,
   parseEmailSearchResults,
   normalizeEmailQuery,
+  normalizeTeamsQuery,
   parsePeopleResults,
   parseChannelResults,
   filterChannelsByName,
@@ -110,7 +111,7 @@ async function searchMessagePage(query: string, token: string, from: number, siz
         'Extension_SkypeSpaces_ConversationPost_Extension_SkypeGroupId_String',
       ],
       query: {
-        queryString: `${query} AND NOT (isClientSoftDeleted:TRUE)`,
+        queryString: `${normalizeTeamsQuery(query)} AND NOT (isClientSoftDeleted:TRUE)`,
         displayQueryString: query,
       },
       from,

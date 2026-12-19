@@ -273,7 +273,10 @@ API URLs include regional identifiers based on the user's tenant location:
 | `subject:` | `subject:budget` | In message subject |
 | `"Name"` | `"Smith, John"` | Find @mentions (name in quotes) |
 | `hasattachment:true` | - | Messages with files |
+| `is:Channels`, `is:Chats`, `is:Meetings`, `is:Messages` | `is:Channels budget` | By kind of conversation (see below) |
 | `NOT` | `NOT from:user@co.com` | Exclude results |
+
+**Kind of conversation:** Substrate does not know the `is:` operators. A query with any `is:` term returns 0 results. `teams_search` rewrites them into the property that the Teams client filters on, `Extension_SkypeSpaces_ConversationPost_Extension_ThreadType_String`, with the values `topic` and `space` (channels), `chat` and `meeting`. For example, `is:Channels` becomes `(Extension_SkypeSpaces_ConversationPost_Extension_ThreadType_String:(topic OR space))`.
 
 **Finding @mentions:**
 ```
