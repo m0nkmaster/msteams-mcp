@@ -5,7 +5,6 @@
 | Priority | Feature | Description | Difficulty | Notes |
 |----------|---------|-------------|------------|-------|
 | P3 | Find team | Search/discover teams by name | Easy | Teams List API |
-| P3 | Get person details | Detailed profile info (working hours, OOO status) | Easy | Delve API |
 | P4 | Meeting attendees | Filter meetings by attendee (not just organiser) | Medium | Need to research attendee list in calendar API response |
 
 ## Future Consideration: Microsoft Graph API (hybrid)

@@ -24,6 +24,7 @@ This is a test script for verifying all MCP tools work correctly before release.
 | `teams_find_channel` | Find channels by name (your teams + org-wide) |
 | `teams_search_people` | Search for people by name or email |
 | `teams_get_frequent_contacts` | Get frequently contacted people (for name resolution) |
+| `teams_get_availability` | Get free/busy times, working hours and automatic replies by email |
 
 ### Reading Messages
 | Tool | Purpose |

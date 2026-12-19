@@ -61,6 +61,7 @@ src/
 │   ├── graph-upload-api.ts # Chat file uploads to OneDrive (simple PUT / chunked upload session) and read grants (invite)
 │   ├── chat-attachments.ts # teams_send_message attachments: target checks, roster, upload + share, properties.files
 │   ├── graph-mail-api.ts  # Single-email reads via Microsoft Graph /me/messages
+│   ├── graph-availability-api.ts # Free/busy, working hours and automatic replies via Microsoft Graph
 │   └── profile-api.ts    # Resolve MRIs to profiles (middleTier fetchShortProfile)
 ├── events/               # MCP Events extension (SEP-3415), opt-in
 │   ├── config.ts         # TEAMS_EVENTS opt-in and interval clamping
@@ -156,6 +157,7 @@ Different Teams APIs use different auth mechanisms:
 | **File downloads** (Graph drive items; SharePoint URLs resolved via `/shares`) | Teams client's Graph JWT (aud `https://graph.microsoft.com`); the resulting `downloadUrl` is pre-authenticated and gets no header | `requireGraphTokenAsync()` |
 | **Chat file uploads** (Graph `/me/drive` "Microsoft Teams Chat Files" upload + `/invite`; roster from chatsvc `/v1/threads/{id}`) | Teams client's Graph JWT (`Files.ReadWrite.All`); upload-session chunk PUTs go to the pre-authenticated SharePoint `uploadUrl` with no header | `requireGraphTokenAsync()` + `requireMessageAuthWithConfig()` |
 | **Email read** (Graph `/me/messages/{id}`) | Teams client's Graph JWT (`Mail.ReadWrite`); ids are Graph REST ids (the EWS id made URL-safe) | `requireGraphTokenAsync()` |
+| **Availability** (Graph `/me/calendar/getSchedule`, `/me/getMailTips`) | Teams client's Graph JWT (`Calendars.ReadWrite`, `Mail.ReadWrite`) | `requireGraphTokenAsync()` |
 | **Assignments** (assignments.edu.cloud.microsoft) | JWT Bearer for the Assignments app (aud `8f348934-…`) + `MS-Int-AppID: assignments-ui` header | `requireAssignmentsTokenAsync()` |
 
 The `extract*`/`getValid*` helpers live in `auth/token-extractor`; the `require*` guards live in `utils/auth-guards`. Notes:

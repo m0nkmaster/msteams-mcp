@@ -233,6 +233,27 @@ export interface RawGraphAttachment {
   [key: string]: unknown;
 }
 
+/** One person in a Microsoft Graph getSchedule response. */
+export interface RawGraphSchedule {
+  scheduleId?: string;
+  /** One digit per slot: 0 free, 1 tentative, 2 busy, 3 out of office, 4 working elsewhere, 5 no data. */
+  availabilityView?: string;
+  workingHours?: {
+    daysOfWeek?: string[];
+    startTime?: string;
+    endTime?: string;
+    timeZone?: { name?: string };
+  };
+  error?: { responseCode?: string; message?: string };
+}
+
+/** One person in a Microsoft Graph getMailTips response. */
+export interface RawGraphMailTips {
+  emailAddress?: { address?: string };
+  /** Empty when no automatic reply is on. */
+  automaticReplies?: { message?: string };
+}
+
 /** Raw message from Microsoft Graph /me/messages/{id}. */
 export interface RawGraphMessage {
   id?: string;

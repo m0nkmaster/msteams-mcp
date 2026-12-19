@@ -1626,6 +1626,40 @@ GET /api/mt/part/{region}/v2.0/me/calendars/default/calendarView
 
 ---
 
+### Free/Busy and Automatic Replies (Microsoft Graph)
+
+`teams_get_availability` makes these two calls at the same time, with the same on-demand Graph token as file downloads. Both are `POST` but only read.
+
+```
+POST https://graph.microsoft.com/v1.0/me/calendar/getSchedule
+```
+```json
+{
+  "schedules": ["ana@contoso.com"],
+  "startTime": { "dateTime": "2026-12-21T14:00:00", "timeZone": "UTC" },
+  "endTime": { "dateTime": "2026-12-21T15:00:00", "timeZone": "UTC" },
+  "availabilityViewInterval": 5
+}
+```
+
+Each item of `value` has `scheduleId` (the address as sent), `availabilityView`, `scheduleItems` and `workingHours` (with the person's own time zone), or an `error`.
+
+- `availabilityView` has one digit per interval: `0` free, `1` tentative, `2` busy, `3` out of office, `4` working elsewhere, `5` no data (not in the Graph docs). When events overlap, out of office wins, then busy, then tentative.
+- `scheduleItems` is empty and `workingHours` is missing for people who share only merged free/busy, even when the view says that they are out of office. This is why the tool reads the view.
+- The range can be up to 62 days (`ErrorTimeIntervalTooBig`), and the interval from 5 to 1440 minutes.
+- An address outside the organisation returns `5016` (`Proxy web request failed.`), and text that is not an address returns `5035`. The other people in the request still work.
+
+```
+POST https://graph.microsoft.com/v1.0/me/getMailTips
+```
+```json
+{ "EmailAddresses": ["ana@contoso.com"], "MailTipsOptions": "automaticReplies" }
+```
+
+`automaticReplies` is `{}` when no automatic reply is on. Otherwise `message` has the text, which can be HTML.
+
+---
+
 ### Schedule / Availability
 
 **Endpoint:** `POST https://nam.loki.delve.office.com/api/v1/schedule?smtp={email}&personaType=User`

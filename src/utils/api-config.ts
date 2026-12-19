@@ -271,6 +271,12 @@ export const GRAPH_API = {
   message: (id: string) =>
     `https://graph.microsoft.com/v1.0/me/messages/${encodeURIComponent(id)}`,
 
+  /** Free/busy times and working hours of other people. */
+  schedule: `${GRAPH_BASE_URL}/me/calendar/getSchedule`,
+
+  /** Automatic replies of other people (what Outlook shows before you send). */
+  mailTips: `${GRAPH_BASE_URL}/me/getMailTips`,
+
   /** Simple upload (PUT content) of a file into a folder of the user's OneDrive root. */
   driveUploadContent: (folder: string, fileName: string) =>
     `${GRAPH_BASE_URL}/me/drive/root:/${encodeURIComponent(folder)}/${encodeURIComponent(fileName)}:/content`,
