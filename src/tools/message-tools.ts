@@ -1141,6 +1141,7 @@ async function handleGetMessage(
       links: msg.links,
       threadRootId: msg.threadRootId,
       isThreadReply: msg.isThreadReply,
+      imageUrls: msg.imageUrls,
       reactions: msg.reactions,
       reactionSummary: msg.reactionSummary,
     },

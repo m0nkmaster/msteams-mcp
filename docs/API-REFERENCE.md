@@ -1875,6 +1875,22 @@ One flow serves both shared files and assignment attachments, as the Assignments
 
 **Token:** the Teams client (`5e3ce6c0-…`) holds Graph `Files.ReadWrite.All`/`Sites.ReadWrite.All`. Teams web caches it (audience `https://graph.microsoft.com` or `00000003-0000-0000-c000-000000000000`), and the refresh-token grant with scope `https://graph.microsoft.com/.default offline_access` renews it. It is optional: fetched on demand and never allowed to trigger re-login.
 
+### Downloading a Pasted Picture (Teams Media Service)
+
+A picture pasted in a message is not a SharePoint file. The message `content` has an `<img>` with `itemtype="http://schema.skype.com/AMSImage"`, whose `src` points at the Teams media service:
+
+```
+GET https://{region}-api.asm.skype.com/v1/objects/{objectId}/views/{view}
+Authorization: skype_token {skypeToken}
+```
+
+| View | What it returns |
+|------|-----------------|
+| `imgo` | The one in the message: a JPEG, scaled down to fit 800 pixels |
+| `imgpsh_fullsize` | The picture in its original size |
+
+Custom emoji use the same service on `{region}.asyncgw.teams.microsoft.com`, sometimes with the tenant ID before `objects`. The answer is 401 for a bad token and 404 for an unknown object.
+
 ---
 
 ## Assignments (EDU)

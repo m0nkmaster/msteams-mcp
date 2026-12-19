@@ -6,6 +6,7 @@
  */
 
 import { httpRequest } from '../utils/http.js';
+import { parseImageUrls } from '../utils/parsers-images.js';
 import { CHATSVC_API, getMessagingHeaders, getSkypeAuthHeaders } from '../utils/api-config.js';
 import { ErrorCode, createError } from '../types/errors.js';
 import { type Result, ok, err } from '../types/result.js';
@@ -52,6 +53,8 @@ export interface ThreadMessage {
   threadRootId?: string;
   /** True if this message is a reply within a channel thread (not a top-level post) */
   isThreadReply?: boolean;
+  /** Pictures pasted in the message, full size, as URLs for teams_download_file. */
+  imageUrls?: string[];
   /** Emoji reactions on this message, with reactor identity (names resolved where possible). */
   reactions?: Reaction[];
   /** Reaction counts keyed by emoji (e.g. { like: 3, heart: 1 }). */
@@ -421,6 +424,7 @@ export async function getMessage(
     links: links.length > 0 ? links : undefined,
     threadRootId: isThreadReply ? rootMessageId : undefined,
     isThreadReply: isThreadReply || undefined,
+    imageUrls: parseImageUrls(content),
     reactions,
     reactionSummary,
   });
@@ -547,6 +551,7 @@ export async function getThreadMessages(
       links: links.length > 0 ? links : undefined,
       threadRootId: isThreadReply ? rootMessageId : undefined,
       isThreadReply: isThreadReply || undefined,
+      imageUrls: parseImageUrls(content),
       reactions,
       reactionSummary,
     });

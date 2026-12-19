@@ -1,6 +1,7 @@
 /**
  * File-related tool handlers: list files shared in a conversation, and
- * download a file (shared file or assignment attachment) via Microsoft Graph.
+ * download a file (shared file or assignment attachment) via Microsoft Graph,
+ * or a picture pasted in a message via the Teams media service.
  */
 
 import { z } from 'zod';
@@ -9,6 +10,8 @@ import type { RegisteredTool, ToolResult } from './index.js';
 import { handleApiResult } from './index.js';
 import { getSharedFiles } from '../api/files-api.js';
 import { downloadFile } from '../api/graph-files-api.js';
+import { downloadPicture } from '../api/teams-media-api.js';
+import { isTeamsMediaUrl } from '../utils/parsers-images.js';
 import {
   DEFAULT_FILES_PAGE_SIZE,
   MAX_FILES_PAGE_SIZE,
@@ -89,11 +92,11 @@ export const getSharedFilesTool: RegisteredTool<typeof GetSharedFilesInputSchema
 const downloadFileToolDefinition: Tool = {
   name: 'teams_download_file',
   description:
-    "Download a Teams file to a local path. Accepts the webUrl of a File item from teams_get_shared_files (SharePoint/OneDrive: chat uploads and channel files, including Doc.aspx viewer links), or the fileUrl of an assignment attachment or submission file from teams_get_assignment (a Microsoft Graph drive-item URL). Link items, Microsoft Forms and non-SharePoint URLs are not files and cannot be downloaded. Saves the raw file to an absolute path on the MCP server machine and returns its name, size, content type and SHA-256. The parent directory must exist and existing files are never overwritten. Streams to disk with no size limit; a transfer that stalls for 30 seconds is cancelled and the partial file removed. Respects the owner's download block. Uses Microsoft Graph via the existing Teams session (no extra sign-in); if Graph is unavailable only this tool fails, and no other Teams tool is affected.",
+    "Download a Teams file to a local path. Accepts the webUrl of a File item from teams_get_shared_files (SharePoint/OneDrive: chat uploads and channel files, including Doc.aspx viewer links), an imageUrls entry of a message from teams_get_message or teams_get_thread (a picture pasted in the message; use a .png path), or the fileUrl of an assignment attachment or submission file from teams_get_assignment (a Microsoft Graph drive-item URL). Link items, Microsoft Forms and other URLs are not files and cannot be downloaded. Saves the raw file to an absolute path on the MCP server machine and returns its name, size, content type and SHA-256. The parent directory must exist and existing files are never overwritten. Streams to disk with no size limit; a transfer that stalls for 30 seconds is cancelled and the partial file removed. Respects the owner's download block. Uses the existing Teams session (no extra sign-in): the messaging token for pictures, Microsoft Graph for everything else; if Graph is unavailable only this tool fails, and no other Teams tool is affected.",
   inputSchema: {
     type: 'object',
     properties: {
-      url: { type: 'string', description: "A File item's webUrl from teams_get_shared_files, or an attachment's fileUrl from teams_get_assignment." },
+      url: { type: 'string', description: "A File item's webUrl from teams_get_shared_files, an imageUrls entry of a message, or an attachment's fileUrl from teams_get_assignment." },
       outputPath: { type: 'string', description: 'Absolute destination file path on the MCP server machine. Must not already exist; the parent directory must exist.' },
     },
     required: ['url', 'outputPath'],
@@ -103,7 +106,8 @@ const downloadFileToolDefinition: Tool = {
 async function handleDownloadFile(
   input: z.infer<typeof DownloadFileInputSchema>
 ): Promise<ToolResult> {
-  const result = await downloadFile(input.url, input.outputPath);
+  const download = isTeamsMediaUrl(input.url) ? downloadPicture : downloadFile;
+  const result = await download(input.url, input.outputPath);
   return handleApiResult(result, (value) => ({ ...value }));
 }
 
