@@ -275,6 +275,7 @@ from:sarah@company.com     # Messages/emails from person
 sent:2026-01-20            # From specific date
 sent:>=2026-01-15          # Since date
 in:project-alpha           # Messages in channel (Teams only)
+is:Channels                # Only channels; also is:Chats, is:Meetings (Teams only)
 subject:"budget"           # By subject (email)
 "Rob Smith"                # Find @mentions (name in quotes)
 hasattachment:true         # With files
