@@ -26,6 +26,7 @@ import {
   waitForReply,
   getNewMessages,
 } from '../api/chatsvc-api.js';
+import { getChatMembers } from '../api/chatsvc-members.js';
 import { getFavorites, addFavorite, removeFavorite, getCustomEmojis } from '../api/csa-api.js';
 import { prepareChatAttachments, withUploadedLocations, type PreparedAttachments } from '../api/chat-attachments.js';
 import { parseTeamsMessageUrl } from '../utils/parsers.js';
@@ -34,6 +35,8 @@ import {
   SELF_CHAT_ID,
   MAX_THREAD_LIMIT,
   DEFAULT_THREAD_LIMIT,
+  DEFAULT_CHAT_MEMBERS_LIMIT,
+  MAX_CHAT_MEMBERS_LIMIT,
   MAX_WAIT_SECONDS,
   STANDARD_EMOJIS,
   DEFAULT_NEW_MESSAGES_MAX_CHATS,
@@ -73,6 +76,12 @@ export const SaveMessageInputSchema = z.object({
 
 export const GetChatInputSchema = z.object({
   userId: z.string().min(1, 'User ID cannot be empty'),
+});
+
+export const GetChatMembersInputSchema = z.object({
+  conversationId: z.string().min(1, 'Conversation ID cannot be empty'),
+  messageId: z.string().regex(/^\d+$/, 'messageId must be a numeric message ID').optional(),
+  limit: z.number().min(1).max(MAX_CHAT_MEMBERS_LIMIT).optional().default(DEFAULT_CHAT_MEMBERS_LIMIT),
 });
 
 export const CreateGroupChatInputSchema = z.object({
@@ -311,6 +320,29 @@ const getChatToolDefinition: Tool = {
       },
     },
     required: ['userId'],
+  },
+};
+
+const getChatMembersToolDefinition: Tool = {
+  name: 'teams_get_chat_members',
+  description: 'Get who is in a 1:1, group or meeting chat, and how far each person has read. With messageId, hasRead says who has read that message, for example to know if someone saw your question before you ask again. Returns for each member: mri, displayName, email, jobTitle, isMe, isBot, lastReadMessageId, lastReadTime, hasRead. If hasRead is missing, it is unknown (Teams does not share it in meeting chats or big groups), so do not say that the person has not read it. Does not mark anything as read. Channels are not supported.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      conversationId: {
+        type: 'string',
+        description: 'The chat ID (from teams_list_chats, teams_get_chat, teams_search or teams_get_meetings threadId).',
+      },
+      messageId: {
+        type: 'string',
+        description: 'Optional. ID of a message in this chat (from teams_send_message or teams_get_thread), to see who has read it.',
+      },
+      limit: {
+        type: 'number',
+        description: `Maximum number of members to return (default: ${DEFAULT_CHAT_MEMBERS_LIMIT}, max: ${MAX_CHAT_MEMBERS_LIMIT})`,
+      },
+    },
+    required: ['conversationId'],
   },
 };
 
@@ -809,6 +841,18 @@ async function handleGetChat(
   };
 }
 
+async function handleGetChatMembers(
+  input: z.infer<typeof GetChatMembersInputSchema>
+): Promise<ToolResult> {
+  const result = await getChatMembers(input.conversationId, { messageId: input.messageId, limit: input.limit });
+
+  if (!result.ok) {
+    return { success: false, error: result.error };
+  }
+
+  return { success: true, data: { ...result.value } };
+}
+
 async function handleCreateGroupChat(
   input: z.infer<typeof CreateGroupChatInputSchema>
 ): Promise<ToolResult> {
@@ -1291,6 +1335,12 @@ export const getChatTool: RegisteredTool<typeof GetChatInputSchema> = {
   handler: handleGetChat,
 };
 
+export const getChatMembersTool: RegisteredTool<typeof GetChatMembersInputSchema> = {
+  definition: getChatMembersToolDefinition,
+  schema: GetChatMembersInputSchema,
+  handler: handleGetChatMembers,
+};
+
 export const createGroupChatTool: RegisteredTool<typeof CreateGroupChatInputSchema> = {
   definition: createGroupChatToolDefinition,
   schema: CreateGroupChatInputSchema,
@@ -1390,6 +1440,7 @@ export const messageTools = [
   saveMessageTool,
   unsaveMessageTool,
   getChatTool,
+  getChatMembersTool,
   createGroupChatTool,
   editMessageTool,
   deleteMessageTool,
