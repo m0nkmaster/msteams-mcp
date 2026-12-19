@@ -42,13 +42,13 @@ export interface SearchPaginationResult {
 }
 
 /** Classification of an email result. */
-export type EmailType = 'email' | 'calendar-response' | 'notification';
+export type EmailType = 'email' | 'calendar-response' | 'calendar-cancellation' | 'notification';
 
 /** An email search result from Substrate. */
 export interface EmailSearchResult {
   /** Unique ID for this result. */
   id: string;
-  /** Classification: 'email', 'calendar-response', or 'notification'. */
+  /** Classification: 'email', 'calendar-response', 'calendar-cancellation', or 'notification'. */
   emailType: EmailType;
   /** Email subject line. */
   subject: string;
@@ -108,7 +108,7 @@ export interface EmailDetail {
   conversationId?: string;
   /** RFC 5322 message id. */
   internetMessageId?: string;
-  /** Classification: 'email', 'calendar-response', or 'notification'. */
+  /** Classification: 'email', 'calendar-response', 'calendar-cancellation', or 'notification'. */
   emailType: EmailType;
   /** Full email body as plain text. */
   body: string;
