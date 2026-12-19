@@ -108,16 +108,6 @@ export interface RawCreateThreadResponse {
 // Chatsvc Consumption Horizon API
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Raw response from chatsvc /consumptionhorizons endpoint. */
-export interface RawConsumptionHorizonsResponse {
-  id?: string;
-  version?: string;
-  consumptionhorizons?: Array<{
-    id: string;
-    consumptionhorizon: string;
-  }>;
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Substrate Search API
 // ─────────────────────────────────────────────────────────────────────────────

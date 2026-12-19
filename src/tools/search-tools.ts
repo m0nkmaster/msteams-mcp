@@ -293,24 +293,9 @@ async function handleGetThread(
   if (horizonResult.ok) {
     lastReadMessageId = horizonResult.value.lastReadMessageId;
     
-    // Count messages newer than the last-read message
-    if (lastReadMessageId) {
-      // Find the last-read message to get its timestamp
-      const lastReadMsg = result.value.messages.find(m => m.id === lastReadMessageId);
-      
-      if (lastReadMsg) {
-        const lastReadTime = new Date(lastReadMsg.timestamp).getTime();
-        unreadCount = result.value.messages.filter(
-          m => !m.isFromMe && new Date(m.timestamp).getTime() > lastReadTime
-        ).length;
-      } else {
-        // Last-read message not in our window - it's older, so all messages are unread
-        unreadCount = result.value.messages.filter(m => !m.isFromMe).length;
-      }
-    } else {
-      // No consumption horizon means all messages are unread (new conversation)
-      unreadCount = result.value.messages.filter(m => !m.isFromMe).length;
-    }
+    // Message IDs are arrival times. Without a read position (never opened), all are unread.
+    const lastRead = Number(lastReadMessageId ?? 0);
+    unreadCount = result.value.messages.filter(m => !m.isFromMe && Number(m.id) > lastRead).length;
   }
 
   // Mark as read if requested
