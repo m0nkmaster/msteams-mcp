@@ -413,6 +413,8 @@ Uses the same Substrate v2 query endpoint as Teams message search, but with `con
 
 **Pagination:** `from` and `size`, as in Teams message search. `Total` is an estimate and is often too high; `MoreResultsAvailable` on the result set says whether another page exists. On the last page `teams_search_email` reports the exact count (`from` plus the items on that page). Its `nextFrom` is `from` plus every item Substrate returned, including filtered calendar responses, so the next page neither skips nor repeats emails. `size` is capped at `maxResults`, so no fetched item goes unshown.
 
+**Meeting mails:** `teams_search_email` leaves out answers to invites (subjects that start with `Accepted:`, `Declined:` or `Tentative:`) and reports how many in `calendarResponsesFiltered`. Cancellations (`Canceled:` or `Cancelled:`) stay in the results with `emailType: "calendar-cancellation"`.
+
 **Top results:** with `topResultsCount` above 0, the first page starts with up to that many top results and then repeats them in the date-sorted list, so the same email appears twice. Email search sends `topResultsCount: 0`.
 
 ---
