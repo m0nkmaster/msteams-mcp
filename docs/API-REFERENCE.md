@@ -1527,7 +1527,7 @@ Look in MSAL localStorage for an accesstoken entry where `target` includes `api.
 | `endDate` | End of date range (ISO 8601) | `2026-02-11T00:00:00.000Z` |
 | `$top` | Max results to return | `100` |
 | `$skip` | Pagination offset | `0` |
-| `$count` | Include total count | `true` |
+| `$count` | Include `count`, the number of items in this page (not the total of the range) | `true` |
 | `$orderby` | Sort order | `startTime asc` or `endTime desc` |
 | `$filter` | Filter criteria | See below |
 | `$select` | Fields to return | See below |

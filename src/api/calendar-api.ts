@@ -68,6 +68,8 @@ export interface CalendarViewOptions {
 export interface CalendarViewResult {
   /** Number of meetings returned. */
   count: number;
+  /** True when the range has more meetings than the limit. */
+  hasMore: boolean;
   /** List of meetings. */
   meetings: Meeting[];
 }
@@ -212,7 +214,8 @@ export async function getCalendarView(
   const params = new URLSearchParams({
     startDate,
     endDate,
-    '$top': limit.toString(),
+    // One more than asked: the API's own `count` is only the size of the page.
+    '$top': (limit + 1).toString(),
     '$count': 'true',
     '$skip': '0',
     '$orderby': 'startTime asc',
@@ -248,14 +251,16 @@ export async function getCalendarView(
   if (!rawMeetings || !Array.isArray(rawMeetings)) {
     return ok({
       count: 0,
+      hasMore: false,
       meetings: [],
     });
   }
 
-  const meetings = rawMeetings.map(parseMeeting);
+  const meetings = rawMeetings.slice(0, limit).map(parseMeeting);
 
   return ok({
     count: meetings.length,
+    hasMore: rawMeetings.length > limit,
     meetings,
   });
 }
