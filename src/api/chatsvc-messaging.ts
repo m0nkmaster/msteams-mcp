@@ -64,6 +64,8 @@ export interface GetThreadResult {
   messages: ThreadMessage[];
   /** Opaque cursor for the next-older page; absent when there is no older history. */
   olderCursor?: string;
+  /** Items of this page left out of messages (added members, control events, deleted messages). */
+  skippedCount?: number;
 }
 
 /** Result of editing a message. */
@@ -572,6 +574,7 @@ export async function getThreadMessages(
     conversationId,
     messages,
     olderCursor,
+    skippedCount: (rawMessages.length - messages.length) || undefined,
   });
 }
 
@@ -1373,18 +1376,24 @@ export function extractOneOnOneMemberIds(conversationId: string): string[] | nul
   return parts;
 }
 
-/** A thread's member MRIs and whether it is a channel. */
+/** A thread's member MRIs, whether it is a channel, and how far back you can read. */
 export interface Roster {
   members: string[];
   isChannel: boolean;
+  /** Messages before this time (ISO 8601) were not shared with you when you were added. */
+  historySharedFrom?: string;
 }
 
 const rosterSchema = z.object({
-  members: z.array(z.object({ id: z.string().trim().min(1) })),
+  members: z.array(z.object({
+    id: z.string().trim().min(1),
+    // ms since the epoch; 0 means the whole history
+    shareHistoryTime: z.coerce.number().positive().max(8.64e15).optional().catch(undefined),
+  })),
   properties: z.object({ productThreadType: z.string().optional(), threadType: z.string().optional() }).optional(),
 });
 
-/** Fetches a thread's member MRIs and whether it is a channel. */
+/** Fetches a thread's roster (see `Roster`). */
 export async function getRoster(conversationId: string): Promise<Result<Roster>> {
   const authResult = requireMessageAuthWithConfig();
   if (!authResult.ok) return authResult;
@@ -1397,7 +1406,9 @@ export async function getRoster(conversationId: string): Promise<Result<Roster>>
   const parsed = rosterSchema.safeParse(response.value.data);
   if (!parsed.success) return err(createError(ErrorCode.API_ERROR, 'Invalid thread roster from Teams.'));
   const { members, properties } = parsed.data;
+  const sharedFrom = members.find(m => m.id === auth.userMri)?.shareHistoryTime;
   return ok({
+    historySharedFrom: sharedFrom ? new Date(sharedFrom).toISOString() : undefined,
     members: members.map(m => m.id),
     isChannel: isChannelThread(properties?.productThreadType, properties?.threadType?.toLowerCase()),
   });

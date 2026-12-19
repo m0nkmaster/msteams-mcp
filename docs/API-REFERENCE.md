@@ -831,6 +831,8 @@ Drafts use a slightly different endpoint:
 
 A page holds at most 200 messages. `_metadata.backwardLink` points at the next-older page, so following it walks a conversation back to its start (verified on a busy channel: three contiguous pages back to five weeks ago). `teams_get_thread` returns its query parameters as `olderCursor` and replays them against its own messages URL, so the authenticated request never leaves the configured host.
 
+**History limit:** someone added to a chat may not see the messages from before. The page then ends at the time they were added, with no error. `GET /v1/threads/{threadId}?view=msnp24Equivalent` says so in `shareHistoryTime` of your entry in `members`: ms since the epoch, or `0` when the whole history is shared. It can also be absent, which says nothing. `teams_get_thread` reads it when it finds no messages, to explain the empty result in `note`.
+
 ---
 
 ### Get Single Message
