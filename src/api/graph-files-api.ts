@@ -57,7 +57,8 @@ function toDriveItemUrl(url: string): string | null {
 }
 
 export interface DownloadedFile {
-  name: string;
+  /** The file's own name; absent for a pasted picture, which has none. */
+  name?: string;
   outputPath: string;
   size: number;
   contentType: string;
@@ -82,7 +83,7 @@ export async function downloadFile(url: string, outputPath: string): Promise<Res
   const itemUrl = toDriveItemUrl(url);
   if (!itemUrl) {
     return err(createError(ErrorCode.INVALID_INPUT,
-      'url must be a Microsoft Graph drive-item URL (https://graph.microsoft.com/v1.0/drives/{id}/items/{id}) or an HTTPS SharePoint/OneDrive file URL (*.sharepoint.com)'));
+      'url must be a Microsoft Graph drive-item URL (https://graph.microsoft.com/v1.0/drives/{id}/items/{id}) an HTTPS SharePoint/OneDrive file URL (*.sharepoint.com), or a picture URL from the imageUrls of a message'));
   }
   if (!isAbsolute(outputPath)) {
     return err(createError(ErrorCode.INVALID_INPUT, 'outputPath must be an absolute file path'));
@@ -129,11 +130,15 @@ export async function downloadFile(url: string, outputPath: string): Promise<Res
   });
 }
 
-/** Stream a pre-authenticated link to a new file, with an inactivity timeout. */
-async function streamToFile(
+/**
+ * Stream a URL to a new file, with an inactivity timeout. A pre-authenticated
+ * link needs no `headers`; `httpError` maps a failed HTTP status to an error.
+ */
+export async function streamToFile(
   url: string,
   outputPath: string,
   expectedSize: number | undefined,
+  { headers, httpError }: { headers?: Record<string, string>; httpError?: (status: number) => McpError } = {},
 ): Promise<Result<{ size: number; sha256: string; contentType?: string }>> {
   let file;
   try {
@@ -153,11 +158,11 @@ async function streamToFile(
   };
   let complete = false;
   try {
-    // No Authorization header: the link is pre-authenticated. Refuse redirects
-    // so a sign-in page can never be saved as file contents.
-    const response = await fetch(url, { redirect: 'error', signal: controller.signal });
+    // Refuse redirects so a sign-in page can never be saved as file contents,
+    // and so a token in `headers` never reaches another host.
+    const response = await fetch(url, { redirect: 'error', signal: controller.signal, headers });
     if (!response.ok || !response.body) {
-      return err(createError(ErrorCode.API_ERROR, `File download failed: HTTP ${response.status}`,
+      return err(httpError?.(response.status) ?? createError(ErrorCode.API_ERROR, `File download failed: HTTP ${response.status}`,
         { retryable: response.status >= 500 }));
     }
     const hash = createHash('sha256');
