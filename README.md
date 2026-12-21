@@ -178,6 +178,7 @@ See [CLI Usage](#cli-usage) for commands, or run `msteams` for the command list.
 | `teams_search_people`         | Search for people by name or email                                             |
 | `teams_get_frequent_contacts` | Get frequently contacted people (useful for name resolution)                   |
 | `teams_get_person`            | Resolve one or more MRIs to full profiles (name, email, job title, department) |
+| `teams_get_availability`      | Free/busy times, working hours and automatic reply of up to 20 people          |
 | `teams_get_chat`              | Get conversation ID for 1:1 chat with a person                                 |
 | `teams_create_group_chat`     | Create a new group chat with multiple people (2+ others)                       |
 
