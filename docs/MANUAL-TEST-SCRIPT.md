@@ -66,7 +66,7 @@ This is a test script for verifying all MCP tools work correctly before release.
 | Tool | Purpose |
 |------|---------|
 | `teams_get_shared_files` | Get files/links shared in a conversation (channels, chats, meetings) |
-| `teams_download_file` | Download a shared file's webUrl or an assignment attachment's fileUrl to a local path |
+| `teams_download_file` | Download a shared file's webUrl, a message's imageUrls entry or an assignment attachment's fileUrl to a local path |
 
 ### Calendar & Meetings
 | Tool | Purpose |

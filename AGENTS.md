@@ -60,6 +60,7 @@ src/
 │   ├── tags-api.ts       # Channel tags (mt/part teams/{groupId}/tags)
 │   ├── assignments-api.ts # EDU Assignments (assignments.edu.cloud.microsoft, OneNote EDU)
 │   ├── graph-files-api.ts # File downloads via Microsoft Graph (shared files and assignment attachments)
+│   ├── teams-media-api.ts # Downloads of pictures pasted in messages (Teams media service)
 │   ├── graph-upload-api.ts # Chat file uploads to OneDrive (simple PUT / chunked upload session) and read grants (invite)
 │   ├── chat-attachments.ts # teams_send_message attachments: target checks, roster, upload + share, properties.files
 │   ├── graph-mail-api.ts  # Single-email reads via Microsoft Graph /me/messages
@@ -154,6 +155,7 @@ Different Teams APIs use different auth mechanisms:
 | **Calendar** (mt/part/calendarView) | Skype Spaces token + `skypetoken_asm` | `extractSkypeSpacesToken()` |
 | **Transcripts** (Substrate WorkingSetFiles; fallback: meeting chat recording message's `amsTranscript` WebVTT link on the Teams async media gateway) | Substrate JWT + `Prefer` header; fallback `Authorization: skype_token …` | `getValidSubstrateToken()`, `extractMessageAuth()` |
 | **Files** (Substrate AllFiles) | Substrate JWT + message auth for user MRI | `getValidSubstrateToken()` + `extractMessageAuth()` |
+| **Pasted pictures** (Teams media service, `*.asm.skype.com`) | `Authorization: skype_token …` | `requireMessageAuth()` |
 | **Profiles** (mt/part fetchShortProfile) | Skype Spaces token + `skypetoken_asm` | `requireSkypeSpacesAuthWithConfig()` |
 | **Tags** (mt/part teams/{groupId}/tags) | Skype Spaces token + `skypetoken_asm` | `requireSkypeSpacesAuth()` |
 | **File downloads** (Graph drive items; SharePoint URLs resolved via `/shares`) | Teams client's Graph JWT (aud `https://graph.microsoft.com`); the resulting `downloadUrl` is pre-authenticated and gets no header | `requireGraphTokenAsync()` |

@@ -1166,6 +1166,7 @@ async function handleGetMessage(
       mentions: msg.mentions,
       threadRootId: msg.threadRootId,
       isThreadReply: msg.isThreadReply,
+      imageUrls: msg.imageUrls,
       reactions: msg.reactions,
       reactionSummary: msg.reactionSummary,
       files: msg.files,
