@@ -1631,8 +1631,10 @@ describe('classifyEmailType', () => {
     expect(classifyEmailType('Accepted: Weekly Standup')).toBe('calendar-response');
     expect(classifyEmailType('Declined: 1:1 with Rob')).toBe('calendar-response');
     expect(classifyEmailType('Tentative: Team Sync')).toBe('calendar-response');
-    expect(classifyEmailType('Canceled: Sprint Review')).toBe('calendar-response');
-    expect(classifyEmailType('Cancelled: All Hands')).toBe('calendar-response');
+  });
+
+  it.each(['Canceled: Sprint Review', 'Cancelled: All Hands', 'CANCELED: Team Sync'])('classifies "%s" as a cancellation', (subject) => {
+    expect(classifyEmailType(subject)).toBe('calendar-cancellation');
   });
 
   it('classifies notifications', () => {
@@ -1672,6 +1674,16 @@ describe('parseEmailSearchResults', () => {
     expect(results[3].subject).toBe('Accepted: Weekly Standup');
     expect(results[3].emailType).toBe('calendar-response');
     expect(filteredCount).toBeUndefined();
+  });
+
+  it('keeps meeting cancellations when it filters calendar responses', () => {
+    const canceled = { Id: 'AAMkCanceled', Source: { Subject: 'Canceled: Sprint Review', DateTimeReceived: '2026-02-06T12:50:45.000Z' } };
+    const { results, filteredCount, examined } = parseEmailSearchResults([
+      { ResultSets: [{ Total: 2, Results: [canceled, emailSearchResultCalendarResponse] }] },
+    ]);
+    expect(results).toMatchObject([{ subject: 'Canceled: Sprint Review', emailType: 'calendar-cancellation' }]);
+    expect(filteredCount).toBe(1);
+    expect(examined).toBe(2);
   });
 
   it('returns empty for undefined input', () => {

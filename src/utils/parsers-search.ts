@@ -181,6 +181,10 @@ const CALENDAR_RESPONSE_PREFIXES = [
   'accepted:',
   'declined:',
   'tentative:',
+];
+
+/** Subject prefixes of the mail an organiser sends when a meeting is cancelled (case-insensitive). */
+const CALENDAR_CANCELLATION_PREFIXES = [
   'canceled:',
   'cancelled:',
 ];
@@ -199,6 +203,9 @@ export function classifyEmailType(subject: string): EmailType {
   const lower = subject.toLowerCase().trimStart();
   for (const prefix of CALENDAR_RESPONSE_PREFIXES) {
     if (lower.startsWith(prefix)) return 'calendar-response';
+  }
+  for (const prefix of CALENDAR_CANCELLATION_PREFIXES) {
+    if (lower.startsWith(prefix)) return 'calendar-cancellation';
   }
   for (const prefix of NOTIFICATION_PREFIXES) {
     if (lower.startsWith(prefix)) return 'notification';
@@ -390,8 +397,9 @@ export function normalizeEmailQuery(query: string): string {
  * Same EntitySets/ResultSets structure as Teams message search, but
  * items are email messages with different fields.
  * 
- * By default, calendar responses (Accepted/Declined/Tentative/Canceled)
- * are filtered out. Set `excludeCalendarResponses: false` to include them.
+ * By default, calendar responses (Accepted/Declined/Tentative) are filtered
+ * out. Set `excludeCalendarResponses: false` to include them. Cancellations
+ * are kept: they are news from the organiser, not an answer to an invite.
  * `examined` counts every item Substrate returned, filtered or not, and
  * `moreAvailable` is Substrate's own `MoreResultsAvailable` flag.
  */
