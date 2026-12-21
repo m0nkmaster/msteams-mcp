@@ -13,13 +13,14 @@ import { CHATSVC_API, getSkypeAuthHeaders } from '../utils/api-config.js';
 import { type Result, ok, err } from '../types/result.js';
 import { requireMessageAuthWithConfig } from '../utils/auth-guards.js';
 import { stripHtml } from '../utils/parsers.js';
+import { splitQuotedReply } from '../utils/parsers-quotes.js';
 import { ErrorCode, createError } from '../types/errors.js';
 import {
   getConversations,
   type ChatSummary,
   type ChatType,
 } from './chatsvc-conversations.js';
-import { buildThreadMessagesUrl, cursorFromBackwardLink } from './chatsvc-messaging.js';
+import { buildThreadMessagesUrl, cursorFromBackwardLink, messageEditedAt } from './chatsvc-messaging.js';
 import type { RawChatsvcMessage } from '../types/api-responses.js';
 import {
   DEFAULT_NEW_MESSAGES_MAX_CHATS,
@@ -60,9 +61,13 @@ export interface NewMessageItem {
   chatType: ChatType;
   messageId: string;
   senderName: string;
+  /** When the message was last edited (ISO 8601); absent if it never was. */
+  editedAt?: string;
   sentAt: string;
-  /** Plain-text preview, at most {@link NEW_MESSAGES_SNIPPET_MAX_LENGTH} characters. */
+  /** Plain-text preview, at most {@link NEW_MESSAGES_SNIPPET_MAX_LENGTH} characters. Leaves out the quote of a quote-reply. */
   snippet: string;
+  /** For a quote-reply: the ID of the message it quotes, in the same conversation. */
+  quotedMessageId?: string;
 }
 
 /** A conversation that could not be scanned this poll. */
@@ -204,14 +209,17 @@ export function parseNewMessage(
   const id = message.id;
   if (!id || !isFeedMessage(message)) return null;
 
+  const { content, quotedMessage } = splitQuotedReply(message.content || '');
   return {
     conversationId: context.conversationId,
     topic: context.topic,
     chatType: context.chatType,
     messageId: id,
     senderName: message.imdisplayname || message.displayName || '',
+    editedAt: messageEditedAt(message),
     sentAt: messageTimestamp(message, id),
-    snippet: truncateSnippet(stripHtml(message.content || '')),
+    snippet: truncateSnippet(stripHtml(content)),
+    quotedMessageId: quotedMessage?.messageId,
   };
 }
 

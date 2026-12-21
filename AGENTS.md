@@ -37,6 +37,7 @@ src/
 ├── auth/                 # Authentication and credential management
 │   ├── crypto.ts         # AES-256-GCM encryption for credentials at rest
 │   ├── session-store.ts  # Secure session state storage with encryption
+│   ├── session-lock.ts   # Lock between processes that share the session
 │   ├── token-extractor.ts # Extract tokens from Playwright session state
 │   ├── token-refresh.ts  # Token refresh orchestrator (HTTP-first, browser fallback)
 │   └── token-refresh-http.ts # Browserless token refresh via direct OAuth2 calls
@@ -45,6 +46,7 @@ src/
 │   ├── chatsvc-api.ts    # Barrel file re-exporting all chatsvc sub-modules
 │   ├── chatsvc-common.ts # Shared utilities (date formatting)
 │   ├── chatsvc-messaging.ts # Send, edit, delete, threads, 1:1/group chat
+│   ├── chatsvc-quote-reply.ts # Quote-replies for teams_send_message (Reply blockquote + properties.qtdMsgs)
 │   ├── chatsvc-conversations.ts # Recent conversation list with last-message preview
 │   ├── chatsvc-new-messages.ts # New-message polling across conversations (opaque cursor)
 │   ├── chatsvc-activity.ts  # Activity feed (mentions, reactions, replies)
@@ -58,9 +60,11 @@ src/
 │   ├── tags-api.ts       # Channel tags (mt/part teams/{groupId}/tags)
 │   ├── assignments-api.ts # EDU Assignments (assignments.edu.cloud.microsoft, OneNote EDU)
 │   ├── graph-files-api.ts # File downloads via Microsoft Graph (shared files and assignment attachments)
+│   ├── teams-media-api.ts # Downloads of pictures pasted in messages (Teams media service)
 │   ├── graph-upload-api.ts # Chat file uploads to OneDrive (simple PUT / chunked upload session) and read grants (invite)
 │   ├── chat-attachments.ts # teams_send_message attachments: target checks, roster, upload + share, properties.files
 │   ├── graph-mail-api.ts  # Single-email reads via Microsoft Graph /me/messages
+│   ├── graph-availability-api.ts # Free/busy, working hours and automatic replies via Microsoft Graph
 │   └── profile-api.ts    # Resolve MRIs to profiles (middleTier fetchShortProfile)
 ├── events/               # MCP Events extension (SEP-3415), opt-in
 │   ├── config.ts         # TEAMS_EVENTS opt-in and interval clamping
@@ -73,7 +77,7 @@ src/
 │   └── auth.ts           # Authentication detection and manual login handling
 ├── utils/
 │   ├── parsers.ts        # Pure parsing functions (barrel; testable submodules)
-│   ├── parsers-*.ts      # Parser submodules (html, markdown, search, people, channels, identifiers, reactions, virtual)
+│   ├── parsers-*.ts      # Parser submodules (html, markdown, search, people, channels, identifiers, reactions, system, virtual)
 │   ├── http.ts           # HTTP client with retry, timeout, error handling
 │   ├── api-config.ts     # API endpoints and header configuration
 │   ├── logger.ts         # Prefixed logger used for all production logging
@@ -99,7 +103,7 @@ src/
 - **Shared constants**: Magic numbers (page sizes, timeouts, thresholds) live in `constants.ts`.
 - **MCP resources**: Passive resources (`teams://me/profile`, `teams://me/favorites`, `teams://status`) provide context discovery without tool calls.
 - **Markdown to Teams HTML**: `markdownToTeamsHtml()` in `utils/parsers.ts` converts markdown (bold, italic, code, code blocks, strikethrough, lists, newlines) to the `RichText/Html` Teams expects. Used by `sendMessage()` and `editMessage()`. When messages contain @mentions or links, `parseContentWithMentionsAndLinks()` applies the same conversion to text between inline elements.
-- **Auto-login on auth failure**: The `CallToolRequestSchema` handler in `server.ts` retries tool calls that fail with `AUTH_REQUIRED`/`AUTH_EXPIRED`, after one core refresh (`refreshTokensViaBrowser()`: HTTP refresh, then headless browser SSO). Auth tools (`teams_login`, `teams_status`) are excluded to avoid loops. Concurrent failures share the same in-flight refresh, so only one runs at a time.
+- **Auto-login on auth failure**: The `CallToolRequestSchema` handler in `server.ts` retries tool calls that fail with `AUTH_REQUIRED`/`AUTH_EXPIRED`, after one core refresh (`refreshTokensViaBrowser()`: HTTP refresh, then headless browser SSO). Auth tools (`teams_login`, `teams_status`) are excluded to avoid loops. Concurrent failures share the same in-flight refresh, so only one runs at a time. `classifyHttpError()` maps HTTP 401 to `AUTH_EXPIRED` and 403 to `ACCESS_DENIED`: the Teams, Substrate and Graph APIs answer a bad or expired token with 401, so a 403 (such as reading a chat you are not a member of) never triggers a refresh.
 
 ### Dynamic Configuration from Session
 
@@ -128,13 +132,13 @@ A saved session holds only the tokens the browser itself had acquired, and Teams
 
 Microsoft redirects Teams users to new hosts without warning (`teams.cloud.microsoft`, then `teams.chat.microsoft.com`), so every host check reads one list: `TEAMS_HOSTS` in `constants.ts`. A host missing from it makes login polling miss the Teams page on a session that is in fact signed in, and manual login then hangs with the window open until the 5-minute timeout. Headless login requires a live Substrate token. Interactive login also accepts a live Skype Spaces token and attempts the core credential top-up. New Teams renders none of the `data-tid` elements earlier versions exposed, so waiting on the DOM never completes.
 
-The server uses the system browser via Playwright's `launchPersistentContext()` (Edge on Windows, Chrome on macOS/Linux; ~180MB saved vs bundled Chromium). Only one process can use the profile at a time (Chromium lock); the token-refresh module serializes refreshes to prevent concurrent access and session-state overwrites. `TEAMS_BROWSER=firefox` switches to Playwright's own Firefox build (installed with `npx playwright install firefox`; a stock Firefox can't be driven) and a separate `browser-profile-firefox/` directory, since profile formats differ. Browser profile locking is handled by the browser. If the browser can't be launched, the error says how to install it.
+The server uses the system browser via Playwright's `launchPersistentContext()` (Edge on Windows, Chrome on macOS/Linux; ~180MB saved vs bundled Chromium). Only one process can use the profile at a time (Chromium lock); the token-refresh module serializes refreshes to prevent concurrent access and session-state overwrites. Several processes can share one session (an MCP server per client, plus CLI runs), so refreshes and session saves also hold a lock file, `session.lock` in the config directory (`auth/session-lock.ts`). A process that finds it held waits, then refreshes from the session the other one saved, instead of failing to open the profile or writing older state over the new session. A lock left by a process that has exited, or older than 3 minutes, is taken over. `TEAMS_BROWSER=firefox` switches to Playwright's own Firefox build (installed with `npx playwright install firefox`; a stock Firefox can't be driven) and a separate `browser-profile-firefox/` directory, since profile formats differ. Browser profile locking is handled by the browser. If the browser can't be launched, the error says how to install it.
 
 ### Token refresh
 
 Refresh uses an HTTP-first strategy in `token-refresh-http.ts`:
 
-1. **HTTP (~1s)**: Extract the MSAL refresh token from session state and POST to Azure AD's OAuth2 token endpoint for each required scope (Substrate, Skype Spaces, and chatsvcagg). Optional resources (EDU Assignments and Microsoft Graph) are acquired separately, on demand, so users who never call those tools incur no extra OAuth call. The Teams host client (`5e3ce6c0-…`) can mint both tokens directly; Teams web also caches its own Graph token (`Files.ReadWrite.All`), which is reused while valid. Optional auth can never block the rest of Teams: it uses a single HTTP exchange, never launches a browser or refreshes core credentials, and never returns `AUTH_REQUIRED`/`AUTH_EXPIRED` (which would trigger the server's auto-login). Optional tokens are selected by JWT audience, not MSAL target, because Graph and Assignments grant overlapping permission names. Definitive refusals are remembered for 30 minutes, per resource. Exchange the Skype Spaces token for the `skypetoken_asm` cookie via `authsvc.teams.microsoft.com/v1.0/authz`. Write updated tokens back to session state in MSAL cache format so `token-extractor.ts` finds them. The `Origin: https://teams.microsoft.com` header is required (the Teams client ID is a SPA; without it Azure AD returns AADSTS9002327).
+1. **HTTP (~1s)**: Extract the MSAL refresh token from session state and POST to Azure AD's OAuth2 token endpoint for each required scope (Substrate, Skype Spaces, and chatsvcagg). Optional resources (EDU Assignments and Microsoft Graph) are acquired separately, on demand, so users who never call those tools incur no extra OAuth call. The Teams host client (`5e3ce6c0-…`) can mint both tokens directly; Teams web also caches its own Graph token (`Files.ReadWrite.All`), which is reused while valid. Optional auth can never block the rest of Teams: it uses a single HTTP exchange, a failure of its own never launches a browser or refreshes core credentials, and it never returns `AUTH_REQUIRED`/`AUTH_EXPIRED` (which would trigger the server's auto-login). The one exception is an expired refresh token (`AADSTS700084`, the fixed 24-hour lifetime of a SPA refresh token; `700082`; `70043`): the core refresh fails the same way, so the core session is renewed (HTTP, then browser) and the exchange is tried once more. Without this, email and file downloads would fail until some core call renewed the session. Optional tokens are selected by JWT audience, not MSAL target, because Graph and Assignments grant overlapping permission names. Definitive refusals are remembered for 30 minutes, per resource. Exchange the Skype Spaces token for the `skypetoken_asm` cookie via `authsvc.teams.microsoft.com/v1.0/authz`. Write updated tokens back to session state in MSAL cache format so `token-extractor.ts` finds them. The `Origin: https://teams.microsoft.com` header is required (the Teams client ID is a SPA; without it Azure AD returns AADSTS9002327).
 2. **Browser fallback (~8s)**: If HTTP fails (e.g. refresh token expired, Conditional Access), a headless browser uses the persistent profile's session cookies for silent SSO.
 
 Both are seamless (no window, no interaction). If both fail, the user must re-authenticate via `teams_login`. First login always needs a browser (no refresh token yet). Works identically for standard MS login and corporate SSO (ADFS/Okta federation). Test with `npm run cli -- login`.
@@ -151,11 +155,13 @@ Different Teams APIs use different auth mechanisms:
 | **Calendar** (mt/part/calendarView) | Skype Spaces token + `skypetoken_asm` | `extractSkypeSpacesToken()` |
 | **Transcripts** (Substrate WorkingSetFiles; fallback: meeting chat recording message's `amsTranscript` WebVTT link on the Teams async media gateway) | Substrate JWT + `Prefer` header; fallback `Authorization: skype_token …` | `getValidSubstrateToken()`, `extractMessageAuth()` |
 | **Files** (Substrate AllFiles) | Substrate JWT + message auth for user MRI | `getValidSubstrateToken()` + `extractMessageAuth()` |
+| **Pasted pictures** (Teams media service, `*.asm.skype.com`) | `Authorization: skype_token …` | `requireMessageAuth()` |
 | **Profiles** (mt/part fetchShortProfile) | Skype Spaces token + `skypetoken_asm` | `requireSkypeSpacesAuthWithConfig()` |
 | **Tags** (mt/part teams/{groupId}/tags) | Skype Spaces token + `skypetoken_asm` | `requireSkypeSpacesAuth()` |
 | **File downloads** (Graph drive items; SharePoint URLs resolved via `/shares`) | Teams client's Graph JWT (aud `https://graph.microsoft.com`); the resulting `downloadUrl` is pre-authenticated and gets no header | `requireGraphTokenAsync()` |
 | **Chat file uploads** (Graph `/me/drive` "Microsoft Teams Chat Files" upload + `/invite`; roster from chatsvc `/v1/threads/{id}`) | Teams client's Graph JWT (`Files.ReadWrite.All`); upload-session chunk PUTs go to the pre-authenticated SharePoint `uploadUrl` with no header | `requireGraphTokenAsync()` + `requireMessageAuthWithConfig()` |
 | **Email read** (Graph `/me/messages/{id}`) | Teams client's Graph JWT (`Mail.ReadWrite`); ids are Graph REST ids (the EWS id made URL-safe) | `requireGraphTokenAsync()` |
+| **Availability** (Graph `/me/calendar/getSchedule`, `/me/getMailTips`) | Teams client's Graph JWT (`Calendars.ReadWrite`, `Mail.ReadWrite`) | `requireGraphTokenAsync()` |
 | **Assignments** (assignments.edu.cloud.microsoft) | JWT Bearer for the Assignments app (aud `8f348934-…`) + `MS-Int-AppID: assignments-ui` header | `requireAssignmentsTokenAsync()` |
 
 The `extract*`/`getValid*` helpers live in `auth/token-extractor`; the `require*` guards live in `utils/auth-guards`. Notes:
@@ -172,7 +178,7 @@ Two layers work together:
 
 MSAL.js v4+ encrypts its own localStorage cache (`{id, nonce, data}` envelopes; HKDF-SHA256 + AES-256-GCM keyed by the `msal.cache.encryption` session cookie). `auth/msal-cache-crypto.ts` decrypts those entries in Node when the session is saved, when login is being detected, and when an older session is read; entries it cannot decrypt are kept unchanged. Substrate scope matching is case-insensitive because v4 may store scopes lowercased.
 
-Session state and token cache files are encrypted at rest with AES-256-GCM using a key derived from machine-specific values (hostname + username), stored with 0o600 permissions.
+Session state and token cache files are encrypted at rest with AES-256-GCM using a key derived from machine-specific values (hostname + username), stored with 0o600 permissions. They are written to a temporary file and renamed into place, so another process reading at the same time never gets a partial file.
 
 ## MCP Tools
 
@@ -286,7 +292,7 @@ Session files live in a per-user config directory (consistent regardless of invo
 - **macOS/Linux**: `~/.teams-mcp-server/`
 - **Windows**: `%APPDATA%\teams-mcp-server\`
 
-Contents: `session-state.json` (encrypted session), `token-cache.json` (encrypted tokens), `browser-profile/` (persistent Chrome/Edge profile). Dev-only: `./debug-output/` (gitignored screenshots/HTML). Reference docs: `docs/API-REFERENCE.md`, `docs/SESSION-DATA-REFERENCE.md`.
+Contents: `session-state.json` (encrypted session), `token-cache.json` (encrypted tokens), `browser-profile/` (persistent Chrome/Edge profile), `session.lock` (only while a refresh or login save runs). Dev-only: `./debug-output/` (gitignored screenshots/HTML). Reference docs: `docs/API-REFERENCE.md`, `docs/SESSION-DATA-REFERENCE.md`.
 
 ### Message deep links
 
@@ -304,11 +310,17 @@ Conversation ID patterns: channels `19:xxx@thread.tacv2`; meetings `19:meeting_x
 ### API internals
 
 - **Conversation types**: chatsvc returns `threadType` (`topic`, `space`, `meeting`, `chat`) and `productThreadType` (`TeamsStandardChannel`, `TeamsTeam`, `TeamsPrivateChannel`, `Meeting`, `Chat`, `OneOnOne`). See `docs/API-REFERENCE.md`.
+- **Edited messages**: an edited message has `properties.edittime` (ms since the epoch); `messageEditedAt()` returns it as `editedAt`. The message `version` is not an edit marker: it changes on any update, reactions included. With `startTime`, chatsvc returns every message changed since then (by `version`, pages still ordered by ID), so older messages that were edited or got a reaction come back after the new ones.
 - **Chats without a topic**: the conversation list carries no member names. `teams_list_chats` names 1:1 chats from the other member in the conversation ID and group chats from the thread roster (`/v1/threads/{id}`), with one `fetchShortProfile` call for all the names.
+- **System messages**: members added or removed, topic changes and calls come as `ThreadActivity/*` and `Event/Call` messages whose content is XML or JSON full of MRIs. `parsers-system.ts` turns them into one line of text ("Ana added Bruno, Carla", "Call ended after 44m 24s. Participants: ...") and keeps the type in `contentType`. Threads name the people in the same `fetchShortProfile` call as the reactors; the chat list preview makes no lookup, so it counts people instead ("Added 2 members").
 - **Virtual conversations**: IDs like `48:saved`, `48:threads`, `48:mentions`, `48:notifications`, `48:notes` aggregate across conversations; messages include `clumpId` for the source.
+- **Activity feed items**: reactions, @everyone mentions and calendar updates come with empty `content` and `imdisplayname`, and `from` is a contacts URL. The details are in `properties.activity`: `activityType`/`activitySubtype` (e.g. `reactionInChat`/`like`), `sourceUserId` and `sourceUserImDisplayName` (who did it), `sourceThreadId` and `sourceMessageId` (the message it is about) and `messagePreview`. `parseActivityItem()` prefers them, and mention/reply events use `messageId`, not the feed item `id`.
 - **User ID formats**: `extractObjectId()` in `parsers.ts` handles raw GUIDs, MRIs (`8:orgid:...`), tenant-suffixed IDs, base64 GUIDs (little-endian), and Skype IDs.
+- **Message sender**: chatsvc usually sends a message's `from` as a contacts URL (`https://.../v1/users/ME/contacts/8:orgid:...`), not a bare MRI. Pass it through `extractSenderMri()` before comparing it with `userMri` or returning it as `sender.mri`.
 - **Deleted messages**: returned with empty `content` and a `deletetime` property; filtered out in `getThreadMessages()` to avoid phantom "empty" messages.
+- **Images and files in messages**: pictures, emoji and GIFs are `<img>` tags in the content (`itemtype` `AMSImage`, `Emoji` or `CustomEmoji`; GIFs come from giphy.com). `stripHtml()` turns them into text (`[image]`, the emoji itself, `:name:`, `[GIF: title]`). Attached files are not in the content but in `properties.files`; `parseMessageFiles()` (`parsers-files.ts`) returns them as `files`, with a URL that `teams_download_file` accepts.
 - **Message ordering**: chatsvc can return its newest page first even with `startTime`. Follow `_metadata.backwardLink` to reach older messages. `getThreadMessages()` defaults to `order: 'desc'` but accepts `'asc'` for chronological reading.
+- **Quote-replies**: a chat reply that quotes another message starts with `<blockquote itemtype="http://schema.skype.com/Reply" itemid="<quoted message id>">` holding the author (`itemprop="mri"`, MRI in `itemid`), `time` and `preview`; `properties.qtdMsgs` carries the same id. `splitQuotedReply()` (`utils/parsers-quotes.ts`) takes the quote out of `content` and returns it as `quotedMessage` (`quotedMessageId` in `teams_get_new_messages`). Some clients write the placeholder "Display Name" as the author, so missing names are resolved from the MRI.
 
 ### Chat file attachments
 

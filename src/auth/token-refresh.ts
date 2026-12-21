@@ -21,22 +21,28 @@
 import { ErrorCode, createError } from '../types/errors.js';
 import { type Result, ok, err } from '../types/result.js';
 import {
+  extractMessageAuth,
   extractSubstrateToken,
   getValidAssignmentsToken,
   getValidGraphToken,
 } from './token-extractor.js';
 import { clearTokenCache } from './session-store.js';
 import { refreshTokensViaHttp, type OnDemandResource } from './token-refresh-http.js';
+import { withSessionLock } from './session-lock.js';
 import { createBrowserContext, closeBrowser } from '../browser/context.js';
 import { ensureAuthenticated } from '../browser/auth.js';
 import * as log from '../utils/logger.js';
 
-/** Serialize refreshes because both HTTP and browser flows replace session state. */
+/**
+ * Serialize refreshes because both HTTP and browser flows replace session state.
+ * The session lock does the same across processes that share the session.
+ */
 let refreshQueue: Promise<unknown> = Promise.resolve();
 let coreRefresh: Promise<Result<void>> | undefined;
 
 function serializeRefresh<T>(refresh: () => Promise<T>): Promise<T> {
-  const pending = refreshQueue.then(refresh, refresh);
+  const locked = () => withSessionLock(refresh);
+  const pending = refreshQueue.then(locked, locked);
   refreshQueue = pending.then(() => undefined, () => undefined);
   return pending;
 }
@@ -50,24 +56,39 @@ export function refreshTokensViaBrowser(): Promise<Result<void>> {
 }
 
 /**
- * Acquire an optional resource's token on demand with a single HTTP exchange.
- * Optional features never launch a browser, refresh core credentials, or return
- * an error that would trigger the server's auto-login.
+ * Token endpoint errors that mean the refresh token itself has expired: the
+ * fixed 24-hour lifetime of a single-page app's token (AADSTS700084),
+ * inactivity (AADSTS700082) or a sign-in frequency policy (AADSTS70043). They
+ * are not about one resource: the core refresh fails the same way.
  */
-function refreshOnDemandToken(resource: OnDemandResource, label: string, getValid: () => string | null): Promise<Result<string>> {
-  return serializeRefresh(async () => {
-    const result = await refreshTokensViaHttp(resource);
-    if (!result.ok && (result.error.code === ErrorCode.AUTH_EXPIRED || result.error.code === ErrorCode.AUTH_REQUIRED)) {
-      return err(createError(ErrorCode.AUTH_INTERACTION_REQUIRED,
-        `${label} could not be authorized: ${result.error.message}`,
-        { retryable: false }));
-    }
-    if (!result.ok) return result;
-    const token = getValid();
-    return token ? ok(token) : err(createError(ErrorCode.API_ERROR,
-      `${label} token exchange did not return a valid token for the ${label} service.`,
+const EXPIRED_REFRESH_TOKEN = /AADSTS(?:700084|700082|70043)\b/;
+
+/**
+ * Acquire an optional resource's token on demand with a single HTTP exchange.
+ * A failure of the optional resource alone never launches a browser or
+ * refreshes core credentials, and no failure returns an error that would
+ * trigger the server's auto-login. When the refresh token itself has expired,
+ * the core session is renewed (as the next core call would do), then the
+ * exchange is tried once more with the new refresh token.
+ */
+async function refreshOnDemandToken(resource: OnDemandResource, label: string, getValid: () => string | null): Promise<Result<string>> {
+  const exchange = () => serializeRefresh(() => refreshTokensViaHttp(resource));
+  let result = await exchange();
+  if (!result.ok && result.error.code === ErrorCode.AUTH_EXPIRED && EXPIRED_REFRESH_TOKEN.test(result.error.message)) {
+    const core = await refreshTokensViaBrowser();
+    if (core.ok) result = await exchange();
+    else log.warn('token-refresh', `${label}: could not renew the session after the refresh token expired: ${core.error.message}`);
+  }
+  if (!result.ok && (result.error.code === ErrorCode.AUTH_EXPIRED || result.error.code === ErrorCode.AUTH_REQUIRED)) {
+    return err(createError(ErrorCode.AUTH_INTERACTION_REQUIRED,
+      `${label} could not be authorized: ${result.error.message}`,
       { retryable: false }));
-  });
+  }
+  if (!result.ok) return result;
+  const token = getValid();
+  return token ? ok(token) : err(createError(ErrorCode.API_ERROR,
+    `${label} token exchange did not return a valid token for the ${label} service.`,
+    { retryable: false }));
 }
 
 /** Acquire the optional EDU Assignments token. */
@@ -94,8 +115,16 @@ async function refreshCoreTokens(): Promise<Result<void>> {
 
   // ── Strategy 2: Browser refresh (fallback) ──────────────────────────
   const browser = await refreshViaHeadlessBrowser();
-  if (browser.ok) return browser;
-  return err({ ...browser.error, message: `${httpFailure}\n${browser.error.message}` });
+  if (!browser.ok) return err({ ...browser.error, message: `${httpFailure}\n${browser.error.message}` });
+
+  // ── Messaging cookies ───────────────────────────────────────────────
+  // The web client does not always leave skypetoken_asm and authtoken in its
+  // cookies. The refresh token the browser sign-in just obtained mints both.
+  if (!extractMessageAuth()) {
+    const messaging = await refreshTokensViaHttp();
+    if (!messaging.ok) log.warn('token-refresh', `Messaging cookies not renewed after browser refresh: ${messaging.error.message}`);
+  }
+  return browser;
 }
 
 /**

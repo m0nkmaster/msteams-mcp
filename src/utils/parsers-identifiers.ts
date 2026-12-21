@@ -339,6 +339,21 @@ export function extractObjectId(identifier: string): string | null {
 }
 
 /**
+ * Returns the sender MRI from a chatsvc message's `from` field.
+ *
+ * chatsvc usually sends `from` as a contacts URL, not a bare MRI:
+ * "https://teams.microsoft.com/api/chatsvc/emea/v1/users/ME/contacts/8:orgid:GUID".
+ * The MRI is the part after the last "/contacts/". Any other value is
+ * returned as given.
+ */
+export function extractSenderMri(from: string | undefined): string {
+  if (!from) return '';
+  const marker = '/contacts/';
+  const index = from.lastIndexOf(marker);
+  return index === -1 ? from : from.substring(index + marker.length);
+}
+
+/**
  * Builds a 1:1 conversation ID from two user object IDs.
  * 
  * The conversation ID format for 1:1 chats in Teams is:

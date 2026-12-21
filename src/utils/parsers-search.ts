@@ -122,10 +122,11 @@ export function parseSearchResults(
   entitySets: unknown[] | undefined,
   linkContext?: LinkContext,
   options?: { members?: Set<string>; limit: number }
-): { results: TeamsSearchResult[]; total?: number; examined: number; moreInPage: boolean } {
+): { results: TeamsSearchResult[]; total?: number; examined: number; moreInPage: boolean; moreAvailable?: boolean } {
   const results: TeamsSearchResult[] = [];
   let examined = 0;
   let total: number | undefined;
+  let moreAvailable: boolean | undefined;
 
   if (!Array.isArray(entitySets)) {
     return { results, total, examined, moreInPage: false };
@@ -143,6 +144,9 @@ export function parseSearchResults(
         const rsTotal = rs.Total ?? rs.TotalCount ?? rs.TotalEstimate;
         if (typeof rsTotal === 'number') {
           total = rsTotal;
+        }
+        if (typeof rs.MoreResultsAvailable === 'boolean') {
+          moreAvailable = rs.MoreResultsAvailable;
         }
         
         const items = rs.Results as unknown[] | undefined;
@@ -169,7 +173,7 @@ export function parseSearchResults(
     }
   }
 
-  return { results, total, examined, moreInPage: false };
+  return { results, total, examined, moreInPage: false, moreAvailable };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -181,6 +185,10 @@ const CALENDAR_RESPONSE_PREFIXES = [
   'accepted:',
   'declined:',
   'tentative:',
+];
+
+/** Subject prefixes of the mail an organiser sends when a meeting is cancelled (case-insensitive). */
+const CALENDAR_CANCELLATION_PREFIXES = [
   'canceled:',
   'cancelled:',
 ];
@@ -199,6 +207,9 @@ export function classifyEmailType(subject: string): EmailType {
   const lower = subject.toLowerCase().trimStart();
   for (const prefix of CALENDAR_RESPONSE_PREFIXES) {
     if (lower.startsWith(prefix)) return 'calendar-response';
+  }
+  for (const prefix of CALENDAR_CANCELLATION_PREFIXES) {
+    if (lower.startsWith(prefix)) return 'calendar-cancellation';
   }
   for (const prefix of NOTIFICATION_PREFIXES) {
     if (lower.startsWith(prefix)) return 'notification';
@@ -375,12 +386,38 @@ const READ_STATUS_OPERATOR = /(^|[\s(])is:(unread|read)(?=$|[\s)])/gi;
  * Text inside double quotes is left as it is.
  */
 export function normalizeEmailQuery(query: string): string {
+  return replaceOutsideQuotes(query, READ_STATUS_OPERATOR, status =>
+    `isread:${status === 'unread' ? 'false' : 'true'}`);
+}
+
+const MESSAGE_TYPE_OPERATOR = /(^|[\s(])is:(message|channel|chat|meeting)s?(?=$|[\s)])/gi;
+
+/** chatsvc thread types behind each `is:` operator; `space` is a team's General channel. */
+const THREAD_TYPES: Record<string, string> = {
+  channel: 'topic OR space',
+  chat: 'chat',
+  meeting: 'meeting',
+  message: 'topic OR space OR chat OR meeting',
+};
+
+/**
+ * Rewrites `is:Channels`, `is:Chats`, `is:Meetings` and `is:Messages` into the
+ * thread type property that the Teams client filters on. Substrate does not
+ * know these operators: any `is:` term returns nothing. Text inside double
+ * quotes is left as it is.
+ */
+export function normalizeTeamsQuery(query: string): string {
+  return replaceOutsideQuotes(query, MESSAGE_TYPE_OPERATOR, type =>
+    `(Extension_SkypeSpaces_ConversationPost_Extension_ThreadType_String:(${THREAD_TYPES[type]}))`);
+}
+
+/** Replaces an operator (groups: what comes before it, its value) outside double quotes. */
+function replaceOutsideQuotes(query: string, operator: RegExp, replace: (value: string) => string): string {
   return query
     .split(/("[^"]*")/)
     .map((part, index) => index % 2 === 1
       ? part
-      : part.replace(READ_STATUS_OPERATOR, (_match, lead: string, status: string) =>
-        `${lead}isread:${status.toLowerCase() === 'unread' ? 'false' : 'true'}`))
+      : part.replace(operator, (_match, lead: string, value: string) => lead + replace(value.toLowerCase())))
     .join('');
 }
 
@@ -390,8 +427,9 @@ export function normalizeEmailQuery(query: string): string {
  * Same EntitySets/ResultSets structure as Teams message search, but
  * items are email messages with different fields.
  * 
- * By default, calendar responses (Accepted/Declined/Tentative/Canceled)
- * are filtered out. Set `excludeCalendarResponses: false` to include them.
+ * By default, calendar responses (Accepted/Declined/Tentative) are filtered
+ * out. Set `excludeCalendarResponses: false` to include them. Cancellations
+ * are kept: they are news from the organiser, not an answer to an invite.
  * `examined` counts every item Substrate returned, filtered or not, and
  * `moreAvailable` is Substrate's own `MoreResultsAvailable` flag.
  */

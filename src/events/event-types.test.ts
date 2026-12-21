@@ -175,6 +175,12 @@ describe('activityToOccurrence', () => {
     expect(occurrence?.data.snippet).toHaveLength(200);
   });
 
+  it('uses the source message id when the feed item has one', () => {
+    const occurrence = activityToOccurrence(MENTION_EVENT, activity({ id: '999', messageId: '200' }));
+    expect(occurrence?.eventId).toBe('19:c@thread.v2:200');
+    expect(occurrence?.data.messageId).toBe('200');
+  });
+
   it('returns null when the activity has no source conversation', () => {
     expect(activityToOccurrence(MENTION_EVENT, activity({ conversationId: undefined }))).toBeNull();
     expect(activityToOccurrence(MENTION_EVENT, activity({ id: '' }))).toBeNull();

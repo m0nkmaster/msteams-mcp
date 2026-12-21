@@ -5,16 +5,20 @@
  * Implementations are split into focused submodules:
  * - parsers-html: HTML stripping, link extraction, escaping
  * - parsers-markdown: Markdown to Teams HTML conversion
+ * - parsers-mentions: Mentions in received messages
  * - parsers-identifiers: Message links, conversation types, ID extraction, timestamps
  * - parsers-search: Teams message and email search result parsing
  * - parsers-people: People search, JWT profiles, token status
+ * - parsers-files: File attachments in received messages
  * - parsers-channels: Channel and team list parsing
  * - parsers-virtual: Virtual conversation messages and transcript formatting
  * - parsers-reactions: Emoji reaction parsing from raw messages
+ * - parsers-system: System messages (members, topic, calls) as readable text
  */
 
 export { extractLinks, stripHtml, escapeHtmlChars, sanitizeLinkUrl, type ExtractedLink } from './parsers-html.js';
 export { markdownToTeamsHtml, hasMarkdownFormatting } from './parsers-markdown.js';
+export { parseMentions, type MessageMention } from './parsers-mentions.js';
 export {
   getConversationType,
   buildMessageLink,
@@ -23,6 +27,7 @@ export {
   extractActivityTimestamp,
   decodeBase64Guid,
   extractObjectId,
+  extractSenderMri,
   buildOneOnOneConversationId,
   type MessageLinkOptions,
   type LinkContext,
@@ -35,6 +40,7 @@ export {
   parseEmailResult,
   parseEmailSearchResults,
   normalizeEmailQuery,
+  normalizeTeamsQuery,
   parseGraphEmail,
   htmlToEmailText,
 } from './parsers-search.js';
@@ -46,6 +52,7 @@ export {
   type PersonSearchResult,
   type UserProfile,
 } from './parsers-people.js';
+export { parseMessageFiles, type MessageFile } from './parsers-files.js';
 export {
   parseChannelSuggestion,
   parseChannelResults,
@@ -67,3 +74,9 @@ export {
   type ReactionSummary,
   type ParsedReactions,
 } from './parsers-reactions.js';
+export {
+  parseSystemMessage,
+  systemEventMris,
+  describeSystemEvent,
+  type SystemEvent,
+} from './parsers-system.js';

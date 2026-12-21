@@ -8,6 +8,7 @@ import type { RegisteredTool, ToolResult } from './index.js';
 import { handleApiResult } from './index.js';
 import { getCalendarView } from '../api/calendar-api.js';
 import { getTranscriptContent } from '../api/transcript-api.js';
+import { respondToMeeting } from '../api/graph-calendar-api.js';
 import {
   DEFAULT_MEETING_LIMIT,
   MAX_MEETING_LIMIT,
@@ -28,13 +29,21 @@ export const GetTranscriptInputSchema = z.object({
   meetingDate: z.string().optional(),
 });
 
+export const RespondToMeetingInputSchema = z.object({
+  meetingId: z.string().min(1, 'meetingId cannot be empty'),
+  response: z.enum(['accept', 'tentative', 'decline']),
+  comment: z.string().optional(),
+  sendResponse: z.boolean().optional().default(true),
+  series: z.boolean().optional().default(false),
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Tool Definitions
 // ─────────────────────────────────────────────────────────────────────────────
 
 const getMeetingsToolDefinition: Tool = {
   name: 'teams_get_meetings',
-  description: 'Get meetings from your Teams calendar. Returns meetings with: subject, startTime, endTime, organizer (name/email), location, joinUrl (Teams link), threadId (use with teams_get_thread to read meeting chat), myResponse (None/Accepted/Tentative/Declined), showAs (Free/Busy), isOrganizer. Defaults to next 7 days from now. For past meetings (e.g., "summarise my last meeting"), set startDate to a past date. To find meetings with a person, get results and filter by organizer.email.',
+  description: 'Get meetings from your Teams calendar. Returns meetings with: subject, startTime, endTime, organizer (name/email), location, joinUrl (Teams link), threadId (use with teams_get_thread to read meeting chat), myResponse (None/Accepted/Tentative/Declined), showAs (Free/Busy), isOrganizer, and id (use with teams_respond_to_meeting). Defaults to next 7 days from now. For past meetings (e.g., "summarise my last meeting"), set startDate to a past date. To find meetings with a person, get results and filter by organizer.email.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -97,6 +106,50 @@ const getTranscriptToolDefinition: Tool = {
   },
 };
 
+const respondToMeetingToolDefinition: Tool = {
+  name: 'teams_respond_to_meeting',
+  description: 'Accept, tentatively accept or decline a meeting invite. By default the answer is sent to the organizer, like answering in Outlook or Teams. Use the id from teams_get_meetings. For a recurring meeting, that id is one occurrence; set series to true to answer the whole series.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      meetingId: {
+        type: 'string',
+        description: 'The meeting id from teams_get_meetings.',
+      },
+      response: {
+        type: 'string',
+        enum: ['accept', 'tentative', 'decline'],
+        description: 'Your answer.',
+      },
+      comment: {
+        type: 'string',
+        description: 'Optional note to the organizer, sent with the answer.',
+      },
+      sendResponse: {
+        type: 'boolean',
+        description: 'Send the answer to the organizer (default: true). Set false to only update your own calendar.',
+      },
+      series: {
+        type: 'boolean',
+        description: 'For an occurrence of a recurring meeting, answer the whole series instead (default: false).',
+      },
+    },
+    required: ['meetingId', 'response'],
+  },
+};
+
+async function handleRespondToMeeting(
+  input: z.infer<typeof RespondToMeetingInputSchema>
+): Promise<ToolResult> {
+  const result = await respondToMeeting(input.meetingId, input.response, {
+    comment: input.comment,
+    sendResponse: input.sendResponse,
+    series: input.series,
+  });
+
+  return handleApiResult(result, (value) => ({ ...value }));
+}
+
 async function handleGetTranscript(
   input: z.infer<typeof GetTranscriptInputSchema>
 ): Promise<ToolResult> {
@@ -126,5 +179,11 @@ export const getTranscriptTool: RegisteredTool<typeof GetTranscriptInputSchema> 
   handler: handleGetTranscript,
 };
 
+export const respondToMeetingTool: RegisteredTool<typeof RespondToMeetingInputSchema> = {
+  definition: respondToMeetingToolDefinition,
+  schema: RespondToMeetingInputSchema,
+  handler: handleRespondToMeeting,
+};
+
 /** All meeting-related tools. */
-export const meetingTools = [getMeetingsTool, getTranscriptTool];
+export const meetingTools = [getMeetingsTool, getTranscriptTool, respondToMeetingTool];

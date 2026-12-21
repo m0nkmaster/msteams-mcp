@@ -6,7 +6,10 @@
  *   used by assignment attachments;
  * - SharePoint/OneDrive web URLs (direct file paths, `Doc.aspx` viewer links,
  *   sharing links), used by shared chat and channel files. These are resolved
- *   through Graph's shares API (`/shares/u!{base64url}/driveItem`).
+ *   through Graph's shares API (`/shares/u!{base64url}/driveItem`), with
+ *   `Prefer: redeemSharingLink` as the Teams client sends: a file someone shared
+ *   in a chat is reachable through its sharing link before it was ever opened,
+ *   but its file path may be refused until then.
  *
  * As the Teams Assignments client does, we read the item's
  * `@microsoft.graph.downloadUrl` (a short-lived, pre-authenticated SharePoint
@@ -47,6 +50,14 @@ export function isSharePointUrl(url: string | undefined): url is string {
 }
 
 /**
+ * True for a SharePoint/OneDrive sharing link (`https://…/:b:/g/personal/…`),
+ * as opposed to a file path or a viewer URL.
+ */
+export function isSharingLink(url: string | undefined): url is string {
+  return isSharePointUrl(url) && /^\/:[a-z]+:\//i.test(new URL(url).pathname);
+}
+
+/**
  * Map an accepted URL to the Graph drive-item URL to request, or null. A
  * SharePoint URL is only ever sent to Graph, base64url-encoded as a share ID.
  */
@@ -57,7 +68,8 @@ function toDriveItemUrl(url: string): string | null {
 }
 
 export interface DownloadedFile {
-  name: string;
+  /** The file's own name; absent for a pasted picture, which has none. */
+  name?: string;
   outputPath: string;
   size: number;
   contentType: string;
@@ -82,7 +94,7 @@ export async function downloadFile(url: string, outputPath: string): Promise<Res
   const itemUrl = toDriveItemUrl(url);
   if (!itemUrl) {
     return err(createError(ErrorCode.INVALID_INPUT,
-      'url must be a Microsoft Graph drive-item URL (https://graph.microsoft.com/v1.0/drives/{id}/items/{id}) or an HTTPS SharePoint/OneDrive file URL (*.sharepoint.com)'));
+      'url must be a Microsoft Graph drive-item URL (https://graph.microsoft.com/v1.0/drives/{id}/items/{id}) an HTTPS SharePoint/OneDrive file URL (*.sharepoint.com), or a picture URL from the imageUrls of a message'));
   }
   if (!isAbsolute(outputPath)) {
     return err(createError(ErrorCode.INVALID_INPUT, 'outputPath must be an absolute file path'));
@@ -92,12 +104,21 @@ export async function downloadFile(url: string, outputPath: string): Promise<Res
   if (!tokenResult.ok) return tokenResult;
 
   const params = new URLSearchParams({ '$select': 'name,size,file,currentUserRole,content.downloadUrl' });
-  const meta = await httpRequest<RawDriveItem>(`${itemUrl}?${params.toString()}`, {
-    method: 'GET',
-    headers: { Authorization: `Bearer ${tokenResult.value}`, Accept: 'application/json' },
-  });
+  const headers: Record<string, string> = { Authorization: `Bearer ${tokenResult.value}`, Accept: 'application/json' };
+  const viaShares = itemUrl !== url;
+  // Open a sharing link the way the Teams client does (like clicking it), so a
+  // file shared in a chat can be downloaded before it was opened in Teams.
+  // Graph ignores this for a URL that is not a sharing link.
+  if (viaShares) headers.Prefer = 'redeemSharingLink';
+  const meta = await httpRequest<RawDriveItem>(`${itemUrl}?${params.toString()}`, { method: 'GET', headers });
   if (!meta.ok) {
     const authError = graphAuthError(meta.error, tokenResult.value, 'file');
+    if (authError?.code === ErrorCode.ACCESS_DENIED && viaShares && !isSharingLink(url)) {
+      authError.suggestions = [
+        'If the file was shared in a chat, download its shareUrl from teams_get_shared_files instead: a file in another person\'s OneDrive may refuse its webUrl until you have opened it once.',
+        ...authError.suggestions,
+      ];
+    }
     if (authError) return err(authError);
     if (meta.error.code === ErrorCode.NOT_FOUND) {
       return err(createError(ErrorCode.NOT_FOUND,
@@ -129,11 +150,15 @@ export async function downloadFile(url: string, outputPath: string): Promise<Res
   });
 }
 
-/** Stream a pre-authenticated link to a new file, with an inactivity timeout. */
-async function streamToFile(
+/**
+ * Stream a URL to a new file, with an inactivity timeout. A pre-authenticated
+ * link needs no `headers`; `httpError` maps a failed HTTP status to an error.
+ */
+export async function streamToFile(
   url: string,
   outputPath: string,
   expectedSize: number | undefined,
+  { headers, httpError }: { headers?: Record<string, string>; httpError?: (status: number) => McpError } = {},
 ): Promise<Result<{ size: number; sha256: string; contentType?: string }>> {
   let file;
   try {
@@ -153,11 +178,11 @@ async function streamToFile(
   };
   let complete = false;
   try {
-    // No Authorization header: the link is pre-authenticated. Refuse redirects
-    // so a sign-in page can never be saved as file contents.
-    const response = await fetch(url, { redirect: 'error', signal: controller.signal });
+    // Refuse redirects so a sign-in page can never be saved as file contents,
+    // and so a token in `headers` never reaches another host.
+    const response = await fetch(url, { redirect: 'error', signal: controller.signal, headers });
     if (!response.ok || !response.body) {
-      return err(createError(ErrorCode.API_ERROR, `File download failed: HTTP ${response.status}`,
+      return err(httpError?.(response.status) ?? createError(ErrorCode.API_ERROR, `File download failed: HTTP ${response.status}`,
         { retryable: response.status >= 500 }));
     }
     const hash = createHash('sha256');
@@ -204,7 +229,7 @@ export function graphAuthError(error: McpError, token: string, subject: string):
       'Microsoft Graph rejected its access token; it has been discarded, so a retry will request a new one.',
       { retryable: true });
   }
-  if (error.code === ErrorCode.AUTH_REQUIRED) {
+  if (error.code === ErrorCode.ACCESS_DENIED || error.code === ErrorCode.AUTH_REQUIRED) {
     return createError(ErrorCode.ACCESS_DENIED, `You don't have access to this ${subject}: ${error.message}`, { retryable: false });
   }
   return null;

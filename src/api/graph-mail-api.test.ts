@@ -61,9 +61,12 @@ describe('getEmail', () => {
   });
 
   it('reports a forbidden token as access denied, not an auth error', async () => {
-    mockHttp.mockResolvedValue(err(createError(ErrorCode.AUTH_REQUIRED, 'HTTP 403')));
+    mockHttp.mockResolvedValue(err(createError(ErrorCode.ACCESS_DENIED, 'HTTP 403')));
 
-    expect(await getEmail(REST_ID)).toMatchObject({ ok: false, error: { code: ErrorCode.ACCESS_DENIED } });
+    expect(await getEmail(REST_ID)).toMatchObject({
+      ok: false,
+      error: { code: ErrorCode.ACCESS_DENIED, message: "You don't have access to this email: HTTP 403" },
+    });
   });
 
   it('passes through an unavailable Graph token unchanged', async () => {

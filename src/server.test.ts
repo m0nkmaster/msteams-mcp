@@ -16,6 +16,7 @@ vi.mock('./auth/session-store.js', async importOriginal => ({
     }] }],
   }),
 }));
+vi.mock('./auth/session-lock.js', () => ({ withSessionLock: <T>(task: () => Promise<T>) => task() }));
 vi.mock('./browser/context.js', () => ({
   createBrowserContext: async () => { throw new Error('Browser unavailable'); },
 }));
@@ -37,6 +38,33 @@ it('returns the tool, HTTP refresh and browser errors to the MCP client', async 
     expect(failure.error).toContain('refreshToken: false');
     expect(failure.error).toContain('Browser unavailable');
     expect(content.text).not.toContain('forceNew');
+  } finally {
+    vi.unstubAllGlobals();
+    await client.close();
+    await server.close();
+  }
+});
+
+it('returns a 403 as ACCESS_DENIED without logging in again', async () => {
+  const server = await createServer();
+  const client = new Client({ name: 'test', version: '1' });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const fetchMock = vi.fn(async (_url: RequestInfo | URL) => new Response(
+    '{"errorCode":209,"message":"AclCheckFailed: the initiator is not a member of the roster"}',
+    { status: 403 },
+  ));
+  vi.stubGlobal('fetch', fetchMock);
+  try {
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const response = await client.callTool({ name: 'teams_get_thread', arguments: { conversationId: '19:chat@thread.v2' } });
+    expect(response.isError).toBe(true);
+    const [content] = response.content as Array<{ text: string }>;
+    const failure = JSON.parse(content.text);
+    expect(failure.errorCode).toBe('ACCESS_DENIED');
+    expect(failure.error).toContain('not a member of the roster');
+    expect(failure.error).not.toContain('Automatic re-authentication');
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).not.toContainEqual(expect.stringContaining('login.microsoftonline.com'));
   } finally {
     vi.unstubAllGlobals();
     await client.close();

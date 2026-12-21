@@ -8,6 +8,7 @@ import type { RegisteredTool, ToolResult } from './index.js';
 import { handleApiResult } from './index.js';
 import { searchPeople, getFrequentContacts } from '../api/substrate-api.js';
 import { resolveProfiles } from '../api/profile-api.js';
+import { getAvailability } from '../api/graph-availability-api.js';
 import { getUserProfile } from '../auth/token-extractor.js';
 import { ErrorCode, createError } from '../types/errors.js';
 import {
@@ -15,6 +16,7 @@ import {
   MAX_PEOPLE_LIMIT,
   DEFAULT_CONTACTS_LIMIT,
   MAX_CONTACTS_LIMIT,
+  MAX_AVAILABILITY_PEOPLE,
 } from '../constants.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -32,6 +34,12 @@ export const FrequentContactsInputSchema = z.object({
 
 export const GetPersonInputSchema = z.object({
   mris: z.array(z.string().min(1)).min(1, 'At least one MRI is required'),
+});
+
+export const GetAvailabilityInputSchema = z.object({
+  emails: z.array(z.string().min(1)).min(1, 'At least one email is required').max(MAX_AVAILABILITY_PEOPLE),
+  startDate: z.string().optional(),
+  endDate: z.string().optional(),
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -94,6 +102,32 @@ const getPersonToolDefinition: Tool = {
       },
     },
     required: ['mris'],
+  },
+};
+
+const getAvailabilityToolDefinition: Tool = {
+  name: 'teams_get_availability',
+  description: 'Get when people are free or busy, their working hours, and their automatic reply if one is on now. Use it to find a time for a meeting, or to check if someone is away before you wait for an answer. Returns for each person: busy (every time that is not free, in UTC, with status Busy, Tentative, OutOfOffice, WorkingElsewhere or Unknown), workingHours (in their own timeZone), automaticReply (text). Times not listed in busy are free. Unknown means the calendar shares no data, so do not treat it as free. A person with an error has no calendar data. Meeting subjects are not returned. This is the calendar, not the online/away presence.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      emails: {
+        type: 'array',
+        items: { type: 'string' },
+        description: `Email addresses (max ${MAX_AVAILABILITY_PEOPLE}). Get them from teams_search_people or teams_get_person.`,
+        minItems: 1,
+        maxItems: MAX_AVAILABILITY_PEOPLE,
+      },
+      startDate: {
+        type: 'string',
+        description: 'Start of the range (ISO 8601 with a time zone, e.g., "2026-02-01T09:00:00-05:00"). Defaults to now.',
+      },
+      endDate: {
+        type: 'string',
+        description: 'End of the range (ISO 8601 with a time zone). Defaults to 7 days after the start. Max 62 days.',
+      },
+    },
+    required: ['emails'],
   },
 };
 
@@ -160,6 +194,14 @@ async function handleGetPerson(
   });
 }
 
+async function handleGetAvailability(
+  input: z.infer<typeof GetAvailabilityInputSchema>
+): Promise<ToolResult> {
+  const result = await getAvailability(input.emails, { startDate: input.startDate, endDate: input.endDate });
+
+  return handleApiResult(result, (value) => ({ ...value }));
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Exports
 // ─────────────────────────────────────────────────────────────────────────────
@@ -188,5 +230,11 @@ export const getPersonTool: RegisteredTool<typeof GetPersonInputSchema> = {
   handler: handleGetPerson,
 };
 
+export const getAvailabilityTool: RegisteredTool<typeof GetAvailabilityInputSchema> = {
+  definition: getAvailabilityToolDefinition,
+  schema: GetAvailabilityInputSchema,
+  handler: handleGetAvailability,
+};
+
 /** All people-related tools. */
-export const peopleTools = [getMeTool, searchPeopleTool, frequentContactsTool, getPersonTool];
+export const peopleTools = [getMeTool, searchPeopleTool, frequentContactsTool, getPersonTool, getAvailabilityTool];

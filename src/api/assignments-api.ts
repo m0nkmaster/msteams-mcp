@@ -44,7 +44,7 @@ function handleAssignmentsError<T>(response: Result<T>, token: string): Result<T
         suggestions: ['Retry once; if it fails again, Assignments may be unavailable for this account'],
       }));
   }
-  if (!response.ok && response.error.code === ErrorCode.AUTH_REQUIRED) {
+  if (!response.ok && (response.error.code === ErrorCode.ACCESS_DENIED || response.error.code === ErrorCode.AUTH_REQUIRED)) {
     return err(createError(ErrorCode.ACCESS_DENIED, response.error.message, {
       retryable: false,
       suggestions: ['Check your permission to access this assignment'],

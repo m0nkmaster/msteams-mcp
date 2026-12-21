@@ -25,6 +25,7 @@ import {
   htmlToEmailText,
   classifyEmailType,
   extractObjectId,
+  extractSenderMri,
   buildOneOnOneConversationId,
   decodeBase64Guid,
   extractActivityTimestamp,
@@ -40,6 +41,9 @@ import {
   parseReactions,
   sanitizeLinkUrl,
   parseTeamsMessageUrl,
+  parseSystemMessage,
+  systemEventMris,
+  describeSystemEvent,
 } from './parsers.js';
 import {
   searchResultItem,
@@ -94,6 +98,49 @@ describe('stripHtml', () => {
 
   it('returns empty string for empty input', () => {
     expect(stripHtml('')).toBe('');
+  });
+
+  describe('images', () => {
+    const SKYPE = 'http://schema.skype.com';
+    it.each([
+      {
+        name: 'emoji becomes the emoji itself',
+        html: `<p>Thanks <img itemscope="" itemtype="${SKYPE}/Emoji" itemid="smile" src="https://statics.teams.cdn.office.net/emoticons/smile/default/20_f.png" alt="&#128578;" title="Smile"></p>`,
+        expected: 'Thanks \u{1F642}',
+      },
+      {
+        name: 'custom emoji becomes :name:',
+        html: `<p><img itemtype="${SKYPE}/CustomEmoji" itemid="0-wus-d1-abc" src="https://us-prod.asyncgw.teams.microsoft.com/v1/objects/0-wus-d1-abc/views/imgt2_anim" alt="partyparrot"></p>`,
+        expected: ':partyparrot:',
+      },
+      {
+        name: 'GIF keeps its title',
+        html: '<p><img alt="Happy Dance GIF" src="https://media4.giphy.com/media/v1.abc/giphy.gif" width="300" height="200"></p>',
+        expected: '[GIF: Happy Dance GIF]',
+      },
+      {
+        name: 'pasted image with the generic alt',
+        html: `<p>See below</p><p><img itemtype="${SKYPE}/AMSImage" id="x_0" src="https://us-api.asm.skype.com/v1/objects/0-eus-d1-abc/views/imgo" alt="image" width="250" height="100"></p>`,
+        expected: 'See below [image]',
+      },
+      {
+        name: 'pasted image without alt',
+        html: `<p><img itemscope="png" itemtype="${SKYPE}/AMSImage" src="https://us-api.asm.skype.com/v1/objects/0-eus-d1-abc/views/imgo"></p>`,
+        expected: '[image]',
+      },
+      {
+        name: 'image with a file name as alt',
+        html: `<img itemtype="${SKYPE}/AMSImage" alt='screenshot.png' src="https://us-api.asm.skype.com/v1/objects/0-eus-d1-abc/views/imgo">`,
+        expected: '[image: screenshot.png]',
+      },
+      {
+        name: 'alt with markup characters stays text',
+        html: '<img src="https://example.com/a.png" alt="a &lt;b&gt; c">',
+        expected: '[image: a <b> c]',
+      },
+    ])('$name', ({ html, expected }) => {
+      expect(stripHtml(html)).toBe(expected);
+    });
   });
 });
 
@@ -616,6 +663,27 @@ describe('extractObjectId', () => {
   });
 });
 
+describe('extractSenderMri', () => {
+  it.each([
+    {
+      name: 'contacts URL',
+      from: 'https://teams.microsoft.com/api/chatsvc/emea/v1/users/ME/contacts/8:orgid:ab76f827-27e2-4c67-a765-f1a53145fa24',
+      expected: '8:orgid:ab76f827-27e2-4c67-a765-f1a53145fa24',
+    },
+    {
+      name: 'contacts URL with a regional host',
+      from: 'https://emea.ng.msg.teams.microsoft.com/v1/users/ME/contacts/8:orgid:93qkaTtFGWpUHjyRafgdhg==',
+      expected: '8:orgid:93qkaTtFGWpUHjyRafgdhg==',
+    },
+    { name: 'bare MRI', from: '8:orgid:ab76f827-27e2-4c67-a765-f1a53145fa24', expected: '8:orgid:ab76f827-27e2-4c67-a765-f1a53145fa24' },
+    { name: 'bot MRI', from: '28:bot-id', expected: '28:bot-id' },
+    { name: 'empty string', from: '', expected: '' },
+    { name: 'missing', from: undefined, expected: '' },
+  ])('$name', ({ from, expected }) => {
+    expect(extractSenderMri(from)).toBe(expected);
+  });
+});
+
 describe('buildOneOnOneConversationId', () => {
   const userId1 = 'ab76f827-27e2-4c67-a765-f1a53145fa24';
   const userId2 = '5817f485-f870-46eb-bbc4-de216babac62';
@@ -1092,6 +1160,32 @@ describe('parseTeamsList', () => {
     expect(results[0].channels[0].isMember).toBe(true);
   });
 
+  type GroupIdCase = { name: string; team: Record<string, unknown>; channels: Record<string, unknown>[]; expected: string };
+  it.each<GroupIdCase>([
+    {
+      name: 'from teamSiteInformation, for every channel',
+      team: { teamSiteInformation: { groupId: 'group-1' } },
+      channels: [{ id: '19:general@thread.skype', displayName: 'General' }, { id: '19:ch@thread.skype', displayName: 'Design' }],
+      expected: 'group-1',
+    },
+    {
+      name: 'from the one channel that has it when teamSiteInformation is missing',
+      team: {},
+      channels: [{ id: '19:ch@thread.skype', displayName: 'Design' }, { id: '19:general@thread.skype', displayName: 'General', groupId: 'group-2' }],
+      expected: 'group-2',
+    },
+    {
+      name: 'empty when nothing has it',
+      team: {},
+      channels: [{ id: '19:ch@thread.skype', displayName: 'Design' }],
+      expected: '',
+    },
+  ])('sets the team group ID $name', ({ team, channels, expected }) => {
+    const [parsed] = parseTeamsList({ teams: [{ id: '19:general@thread.skype', displayName: 'Eng', ...team, channels }] });
+    expect(parsed.teamId).toBe(expected);
+    expect(parsed.channels.map(c => c.teamId)).toEqual(channels.map(() => expected));
+  });
+
   it('maps channelType 2 to Shared', () => {
     const data = {
       teams: [
@@ -1187,6 +1281,19 @@ describe('parseVirtualConversationMessage', () => {
     expect(result!.sourceConversationId).toBe('19:abc@thread.tacv2');
     expect(result!.sourceReferenceId).toBe('1705760000000');
     expect(result!.sender.displayName).toBe('John Smith');
+  });
+
+  it('takes the sender MRI from a contacts URL', () => {
+    const msg = {
+      id: '1705760000000',
+      messagetype: 'Text',
+      content: 'Hello',
+      from: 'https://teams.microsoft.com/api/chatsvc/emea/v1/users/ME/contacts/8:orgid:user-guid',
+      originalarrivaltime: '2026-01-20T12:00:00.000Z',
+      clumpId: '19:abc@thread.tacv2',
+      secondaryReferenceId: 'T_19:abc@thread.tacv2_M_1705760000000',
+    };
+    expect(parseVirtualConversationMessage(msg, savedPattern)?.sender.mri).toBe('8:orgid:user-guid');
   });
 
   it('parses a followed thread reference', () => {
@@ -1524,8 +1631,10 @@ describe('classifyEmailType', () => {
     expect(classifyEmailType('Accepted: Weekly Standup')).toBe('calendar-response');
     expect(classifyEmailType('Declined: 1:1 with Rob')).toBe('calendar-response');
     expect(classifyEmailType('Tentative: Team Sync')).toBe('calendar-response');
-    expect(classifyEmailType('Canceled: Sprint Review')).toBe('calendar-response');
-    expect(classifyEmailType('Cancelled: All Hands')).toBe('calendar-response');
+  });
+
+  it.each(['Canceled: Sprint Review', 'Cancelled: All Hands', 'CANCELED: Team Sync'])('classifies "%s" as a cancellation', (subject) => {
+    expect(classifyEmailType(subject)).toBe('calendar-cancellation');
   });
 
   it('classifies notifications', () => {
@@ -1565,6 +1674,16 @@ describe('parseEmailSearchResults', () => {
     expect(results[3].subject).toBe('Accepted: Weekly Standup');
     expect(results[3].emailType).toBe('calendar-response');
     expect(filteredCount).toBeUndefined();
+  });
+
+  it('keeps meeting cancellations when it filters calendar responses', () => {
+    const canceled = { Id: 'AAMkCanceled', Source: { Subject: 'Canceled: Sprint Review', DateTimeReceived: '2026-02-06T12:50:45.000Z' } };
+    const { results, filteredCount, examined } = parseEmailSearchResults([
+      { ResultSets: [{ Total: 2, Results: [canceled, emailSearchResultCalendarResponse] }] },
+    ]);
+    expect(results).toMatchObject([{ subject: 'Canceled: Sprint Review', emailType: 'calendar-cancellation' }]);
+    expect(filteredCount).toBe(1);
+    expect(examined).toBe(2);
   });
 
   it('returns empty for undefined input', () => {
@@ -1794,5 +1913,67 @@ describe('parseTeamsMessageUrl', () => {
 
   it('returns null when the channel id segment is empty', () => {
     expect(parseTeamsMessageUrl('https://teams.microsoft.com/l/message//170')).toBeNull();
+  });
+});
+
+describe('system messages', () => {
+  const ANA = '8:orgid:ana';
+  const BRUNO = '8:orgid:bruno';
+  const CARLA = '8:orgid:carla';
+  const NAMES = new Map([[ANA, 'Ana'], [BRUNO, 'Bruno'], [CARLA, 'Carla']]);
+  const NONE = new Map<string, string>();
+
+  const memberEvent = (tag: string, initiator: string, targets: string[]) =>
+    `<${tag}><eventtime>1700000000000</eventtime><initiator>${initiator}</initiator><rosterVersion>1700000000001</rosterVersion>` +
+    targets.map(t => `<target>${t}</target><detailedtargetinfo><id>${t}</id></detailedtargetinfo>`).join('') +
+    `</${tag}>`;
+  const part = (identity: string, name: string, seconds: number) =>
+    `<part identity="${identity}"><name>${identity}</name><displayName>${name}</displayName><duration>${seconds}</duration></part>`;
+  const call = (eventType: string, parts: string[]) =>
+    `${eventType === 'callEnded' ? '<ended/>' : ''}<partlist alt="" count="${parts.length}">${parts.join('')}</partlist>` +
+    `<callEventType>${eventType}</callEventType><callId>abc</callId>`;
+
+  interface Case {
+    name: string;
+    type: string;
+    content: string;
+    properties?: Record<string, unknown>;
+    names: Map<string, string>;
+    expected: string;
+  }
+
+  it.each<Case>([
+    { name: 'members added', type: 'ThreadActivity/AddMember', content: memberEvent('addmember', ANA, [BRUNO, CARLA]), names: NAMES, expected: 'Ana added Bruno, Carla' },
+    { name: 'members added, no names known', type: 'ThreadActivity/AddMember', content: memberEvent('addmember', ANA, [BRUNO, CARLA]), names: NONE, expected: 'Added 2 members' },
+    { name: 'members added, one name missing', type: 'ThreadActivity/AddMember', content: memberEvent('addmember', ANA, [BRUNO, '8:orgid:zzz']), names: NAMES, expected: 'Ana added Bruno and 1 other' },
+    { name: 'member who added themselves', type: 'ThreadActivity/AddMember', content: memberEvent('addmember', ANA, [ANA]), names: NAMES, expected: 'Ana joined' },
+    { name: 'member removed', type: 'ThreadActivity/DeleteMember', content: memberEvent('deletemember', ANA, [BRUNO]), names: NAMES, expected: 'Ana removed Bruno' },
+    { name: 'member who left', type: 'ThreadActivity/DeleteMember', content: memberEvent('deletemember', BRUNO, [BRUNO]), names: NAMES, expected: 'Bruno left' },
+    { name: 'member whose account was deleted', type: 'ThreadActivity/DeleteMember', content: memberEvent('deletemember', BRUNO, [BRUNO]), properties: { eventReason: 'DeleteUser' }, names: NONE, expected: 'Removed 1 member (account deleted)' },
+    { name: 'MRIs in another letter case', type: 'ThreadActivity/DeleteMember', content: memberEvent('deletemember', '8:orgid:ANA', ['8:orgid:BRUNO']), names: NAMES, expected: 'Ana removed Bruno' },
+    { name: 'members joined (JSON)', type: 'ThreadActivity/MemberJoined', content: JSON.stringify({ eventtime: 1, initiator: ANA, members: [{ id: ANA, friendlyname: '' }, { id: BRUNO, friendlyname: '' }] }), names: NAMES, expected: 'Ana, Bruno joined' },
+    { name: 'topic changed', type: 'ThreadActivity/TopicUpdate', content: '<topicupdate><eventtime>1</eventtime><initiator>8:orgid:ana</initiator><value>Q&amp;A</value></topicupdate>', names: NAMES, expected: 'Ana changed the topic to "Q&A"' },
+    { name: 'topic changed, no names known', type: 'ThreadActivity/TopicUpdate', content: '<topicupdate><eventtime>1</eventtime><initiator>8:orgid:ana</initiator><value>Plans</value></topicupdate>', names: NONE, expected: 'Topic changed to "Plans"' },
+    { name: 'call started', type: 'Event/Call', content: call('callStarted', []), names: NONE, expected: 'Call started' },
+    { name: 'call ended, without bots and with an unnamed participant', type: 'Event/Call', content: call('callEnded', [part('28:bot', '', 2664), part(ANA, 'Ana', 2664), part(BRUNO, 'Bruno', 1200), part('8:orgid:zzz', '', 30)]), names: NONE, expected: 'Call ended after 44m 24s. Participants: Ana, Bruno and 1 other' },
+    { name: 'call ended after more than an hour', type: 'Event/Call', content: call('callEnded', [part(ANA, 'Ana', 4151)]), names: NONE, expected: 'Call ended after 1h 9m. Participants: Ana' },
+    { name: 'call ended with no participant list', type: 'Event/Call', content: call('callEnded', []), names: NONE, expected: 'Call ended' },
+    { name: 'unknown event type', type: 'ThreadActivity/MeetingPolicyUpdated', content: '<meetingpolicyupdated><value>ChatEnabled</value></meetingpolicyupdated>', names: NAMES, expected: 'System event: MeetingPolicyUpdated' },
+  ])('describes $name', ({ type, content, properties, names, expected }) => {
+    const event = parseSystemMessage(type, content, properties);
+    expect(event).toBeDefined();
+    expect(describeSystemEvent(event!, names)).toBe(expected);
+  });
+
+  it('leaves messages people wrote alone', () => {
+    expect(parseSystemMessage('RichText/Html', '<p>hi</p>')).toBeUndefined();
+    expect(parseSystemMessage('Text', 'hi')).toBeUndefined();
+    expect(parseSystemMessage(undefined, '')).toBeUndefined();
+  });
+
+  it('lists the MRIs that need names', () => {
+    const added = parseSystemMessage('ThreadActivity/AddMember', memberEvent('addmember', ANA, [BRUNO, ANA]))!;
+    expect(systemEventMris(added)).toEqual([ANA, BRUNO]);
+    expect(systemEventMris(parseSystemMessage('Event/Call', call('callEnded', [part(ANA, 'Ana', 10)]))!)).toEqual([]);
   });
 });

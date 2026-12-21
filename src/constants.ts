@@ -234,6 +234,15 @@ export const DEFAULT_MEETING_LIMIT = 50;
 /** Maximum limit for meeting results. */
 export const MAX_MEETING_LIMIT = 200;
 
+/** Maximum people per availability request. */
+export const MAX_AVAILABILITY_PEOPLE = 20;
+
+/** Maximum days per availability request (the limit of Graph getSchedule). */
+export const MAX_AVAILABILITY_DAYS = 62;
+
+/** Precision of the free/busy times (5 is the smallest Graph accepts). */
+export const AVAILABILITY_SLOT_MINUTES = 5;
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Files
 // ─────────────────────────────────────────────────────────────────────────────

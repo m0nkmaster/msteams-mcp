@@ -244,10 +244,12 @@ export function activityToOccurrence(
   item: ActivityItem,
   cursor?: string
 ): EventOccurrence | null {
-  if (!item.id || !item.conversationId) return null;
+  // messageId is the source message; id is the feed item, kept for older feed shapes
+  const messageId = item.messageId ?? item.id;
+  if (!messageId || !item.conversationId) return null;
   return occurrence(name, {
     conversationId: item.conversationId,
-    messageId: item.id,
+    messageId,
     senderName: item.sender.displayName ?? '',
     sentAt: item.timestamp,
     snippet: item.content,
