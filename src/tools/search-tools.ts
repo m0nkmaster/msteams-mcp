@@ -9,7 +9,7 @@ import { handleApiResult } from './index.js';
 import { searchMessages, searchEmails, searchChannels } from '../api/substrate-api.js';
 import { getMyTeamsAndChannels } from '../api/csa-api.js';
 import { getEmail } from '../api/graph-mail-api.js';
-import { getThreadMessages, getConsumptionHorizon, markAsRead } from '../api/chatsvc-api.js';
+import { getThreadMessages, getConsumptionHorizon, getRoster, markAsRead, type GetThreadResult } from '../api/chatsvc-api.js';
 import { parseTeamsMessageUrl } from '../utils/parsers.js';
 import { ErrorCode, createError } from '../types/errors.js';
 import {
@@ -337,11 +337,14 @@ async function handleGetThread(
     }
   }
 
+  const isFiltered = startTime !== undefined || threadRootId !== undefined;
+
   return {
     success: true,
     data: {
       conversationId: result.value.conversationId,
       messageCount: result.value.messages.length,
+      note: result.value.messages.length === 0 ? await explainEmptyPage(result.value, isFiltered) : undefined,
       unreadCount,
       lastReadMessageId,
       markedAsRead: input.markRead ? markedAsRead : undefined,
@@ -349,6 +352,21 @@ async function handleGetThread(
       olderCursor: result.value.olderCursor,
     },
   };
+}
+
+/** Says why a page has no messages, so it is not taken for an empty conversation. */
+async function explainEmptyPage(page: GetThreadResult, isFiltered: boolean): Promise<string> {
+  const skipped = page.skippedCount
+    ? `This page has only ${page.skippedCount} item(s) that are not shown, like added members or deleted messages. `
+    : '';
+  if (page.olderCursor) return `${skipped}Pass olderCursor as cursor to read older messages.`;
+  if (isFiltered) return `${skipped}No messages match since or threadRootId.`;
+
+  const roster = await getRoster(page.conversationId);
+  const sharedFrom = roster.ok ? roster.value.historySharedFrom : undefined;
+  return sharedFrom
+    ? `${skipped}There are no messages since ${sharedFrom}. Older messages may exist, but they were not shared with you when you were added.`
+    : `${skipped}There are no messages to show in this conversation.`;
 }
 
 async function handleSearchEmail(
