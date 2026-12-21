@@ -7,8 +7,9 @@ import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import type { RegisteredTool, ToolResult } from './index.js';
 import { handleApiResult } from './index.js';
 import { searchMessages, searchEmails, searchChannels } from '../api/substrate-api.js';
+import { getMyTeamsAndChannels } from '../api/csa-api.js';
 import { getEmail } from '../api/graph-mail-api.js';
-import { getThreadMessages, getConsumptionHorizon, markAsRead } from '../api/chatsvc-api.js';
+import { getThreadMessages, getConsumptionHorizon, getRoster, markAsRead, type GetThreadResult } from '../api/chatsvc-api.js';
 import { parseTeamsMessageUrl } from '../utils/parsers.js';
 import { ErrorCode, createError } from '../types/errors.js';
 import {
@@ -73,7 +74,7 @@ const searchToolDefinition: Tool = {
     properties: {
       query: {
         type: 'string',
-        description: 'Search query with optional operators. WORKING: from:email (or name), to:name (spaces not dots - "to:rob macdonald"), sent:YYYY-MM-DD, sent:>=YYYY-MM-DD, sent:today, is:Messages, is:Meetings, is:Channels, is:Chats (case-sensitive, plural required), hasattachment:true, "Display Name" for @mentions. CHANNEL FILTER: in:channel only works reliably WITH content terms (e.g., "budget in:IT Support"). NEVER quote channel names. NOT WORKING: mentions:, sent:lastweek, @me, from:me, is:meeting (must be is:Meetings). Use teams_get_me first to get email/displayName.',
+        description: 'Search query with optional operators. WORKING: from:email (or name), to:name (spaces not dots - "to:rob macdonald"), sent:YYYY-MM-DD, sent:>=YYYY-MM-DD, sent:today, is:Channels, is:Chats, is:Meetings (only messages from that kind of conversation), is:Messages (all of them), hasattachment:true, "Display Name" for @mentions. CHANNEL FILTER: in:channel only works reliably WITH content terms (e.g., "budget in:IT Support"). NEVER quote channel names. NOT WORKING: mentions:, sent:lastweek, @me, from:me. Use teams_get_me first to get email/displayName.',
       },
       section: {
         type: 'string',
@@ -98,7 +99,7 @@ const searchToolDefinition: Tool = {
 
 const getThreadToolDefinition: Tool = {
   name: 'teams_get_thread',
-  description: 'Get messages from a Teams conversation/thread. Default: newest-first (latest messages at top). For channels: messages include isThreadReply (true for replies) and threadRootId (ID of the post being replied to). Messages without threadRootId are top-level posts. Use threadRootId to group related messages. Messages include reactions (individual reactors, names resolved where possible) and reactionSummary (counts per emoji) when present. Each message includes a "when" field with the day of week (e.g., "Friday, January 30, 2026, 10:45 AM UTC"). Returns unread count and can optionally mark as read. Pass olderCursor back as cursor to page through older history.',
+  description: 'Get messages from a Teams conversation/thread. Default: newest-first (latest messages at top). For channels: messages include isThreadReply (true for replies) and threadRootId (ID of the post being replied to). Messages without threadRootId are top-level posts. Use threadRootId to group related messages. Messages include reactions (individual reactors, names resolved where possible), reactionSummary (counts per emoji) and mentions (each person or group @mentioned, with mri, displayName and type) when present. Each message includes a "when" field with the day of week (e.g., "Friday, January 30, 2026, 10:45 AM UTC"). Returns unread count and can optionally mark as read. Pass olderCursor back as cursor to page through older history.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -155,6 +156,15 @@ const findChannelToolDefinition: Tool = {
       },
     },
     required: ['query'],
+  },
+};
+
+const listTeamsToolDefinition: Tool = {
+  name: 'teams_list_teams',
+  description: 'List the teams you are a member of, with all their channels. Unlike teams_find_channel, it needs no search term. Each team has teamName, teamId (the team group ID, for teams_get_tags) and description. Each channel has channelId (use with teams_get_thread), channelName, channelType (Standard, Private or Shared) and description.',
+  inputSchema: {
+    type: 'object',
+    properties: {},
   },
 };
 
@@ -327,11 +337,14 @@ async function handleGetThread(
     }
   }
 
+  const isFiltered = startTime !== undefined || threadRootId !== undefined;
+
   return {
     success: true,
     data: {
       conversationId: result.value.conversationId,
       messageCount: result.value.messages.length,
+      note: result.value.messages.length === 0 ? await explainEmptyPage(result.value, isFiltered) : undefined,
       unreadCount,
       lastReadMessageId,
       markedAsRead: input.markRead ? markedAsRead : undefined,
@@ -339,6 +352,21 @@ async function handleGetThread(
       olderCursor: result.value.olderCursor,
     },
   };
+}
+
+/** Says why a page has no messages, so it is not taken for an empty conversation. */
+async function explainEmptyPage(page: GetThreadResult, isFiltered: boolean): Promise<string> {
+  const skipped = page.skippedCount
+    ? `This page has only ${page.skippedCount} item(s) that are not shown, like added members or deleted messages. `
+    : '';
+  if (page.olderCursor) return `${skipped}Pass olderCursor as cursor to read older messages.`;
+  if (isFiltered) return `${skipped}No messages match since or threadRootId.`;
+
+  const roster = await getRoster(page.conversationId);
+  const sharedFrom = roster.ok ? roster.value.historySharedFrom : undefined;
+  return sharedFrom
+    ? `${skipped}There are no messages since ${sharedFrom}. Older messages may exist, but they were not shared with you when you were added.`
+    : `${skipped}There are no messages to show in this conversation.`;
 }
 
 async function handleSearchEmail(
@@ -395,6 +423,25 @@ async function handleFindChannel(
   }));
 }
 
+async function handleListTeams(): Promise<ToolResult> {
+  const result = await getMyTeamsAndChannels();
+
+  return handleApiResult(result, ({ teams }) => ({
+    count: teams.length,
+    teams: teams.map(team => ({
+      teamName: team.teamName,
+      teamId: team.teamId,
+      description: team.description,
+      channels: team.channels.map(({ channelId, channelName, channelType, description }) => ({
+        channelId,
+        channelName,
+        channelType,
+        description,
+      })),
+    })),
+  }));
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Exports
 // ─────────────────────────────────────────────────────────────────────────────
@@ -417,6 +464,12 @@ export const findChannelTool: RegisteredTool<typeof FindChannelInputSchema> = {
   handler: handleFindChannel,
 };
 
+export const listTeamsTool: RegisteredTool<z.ZodObject<Record<string, never>>> = {
+  definition: listTeamsToolDefinition,
+  schema: z.object({}),
+  handler: handleListTeams,
+};
+
 export const searchEmailTool: RegisteredTool<typeof SearchEmailInputSchema> = {
   definition: searchEmailToolDefinition,
   schema: SearchEmailInputSchema,
@@ -430,4 +483,4 @@ export const getEmailTool: RegisteredTool<typeof GetEmailInputSchema> = {
 };
 
 /** All search-related tools. */
-export const searchTools = [searchTool, getThreadTool, findChannelTool, searchEmailTool, getEmailTool];
+export const searchTools = [searchTool, getThreadTool, findChannelTool, listTeamsTool, searchEmailTool, getEmailTool];

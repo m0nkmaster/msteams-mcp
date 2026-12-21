@@ -144,11 +144,12 @@ See [CLI Usage](#cli-usage) for commands, or run `msteams` for the command list.
 | `teams_search`       | Search Teams messages with operators (`from:`, `sent:`, `in:`, `hasattachment:`, etc.)                                                                |
 | `teams_search_email` | Search emails in your mailbox (same auth as Teams - no extra login)                                                                                   |
 | `teams_get_email`    | Get one email's full body, recipients and attachment list, by ID from `teams_search_email`                                                            |
-| `teams_list_chats`   | List recent conversations (1:1, group, meeting, channel) with a last-message preview                                                                  |
+| `teams_list_chats`   | List recent conversations (1:1, group, meeting, channel) with a last-message preview, and the team name for channels                                  |
 | `teams_get_new_messages` | New messages across conversations since an opaque cursor; cheap polling with compact summaries (`after`/`nextAfter`)                              |
-| `teams_get_message`  | Get a single message by ID with full content (any age); includes reactions                                                                            |
-| `teams_get_thread`   | Get messages from a conversation/thread; includes reactions; `threadRootId` scopes to one channel thread; `fromUrl` accepts a Teams message deep link; `cursor` pages back through older history |
+| `teams_get_message`  | Get a single message by ID with full content (any age); includes reactions and @mentions                                                              |
+| `teams_get_thread`   | Get messages from a conversation/thread; includes reactions and @mentions; `threadRootId` scopes to one channel thread; `fromUrl` accepts a Teams message deep link; `cursor` pages back through older history |
 | `teams_find_channel` | Find channels by name (your teams + org-wide discovery)                                                                                               |
+| `teams_list_teams`   | List the teams you are a member of, with all their channels (no search term needed)                                                                   |
 | `teams_get_tags`     | List a team's channel tags for tag @mentions                                                                                                          |
 | `teams_get_activity` | Get activity feed (mentions, reactions, replies, notifications)                                                                                       |
 
@@ -160,7 +161,7 @@ See [CLI Usage](#cli-usage) for commands, or run `msteams` for the command list.
 
 | Tool                   | Description                                                                                                                                                                                                           |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `teams_send_message`   | Send a message (default: self-chat/notes). `replyToMessageId` for thread replies, `subject` for a new channel thread, `scheduleAt` to schedule, `contentType` (`auto`/`text`/`html`/`markdown`) to control formatting, `attachments` to attach local files (chats only) |
+| `teams_send_message`   | Send a message (default: self-chat/notes). `replyToMessageId` for thread replies, `quoteMessageId` to answer a message with a quote of it, `subject` for a new channel thread, `scheduleAt` to schedule, `contentType` (`auto`/`text`/`html`/`markdown`) to control formatting, `attachments` to attach local files (chats only) |
 | `teams_wait_for_reply` | Block until a new message arrives (server-side poll, capped ~110s); idempotent `after`/`nextAfter` cursor - pair with `teams_send_message`                                                                            |
 | `teams_edit_message`   | Edit one of your own messages (`contentType` supported)                                                                                                                                                               |
 | `teams_delete_message` | Delete one of your own messages (soft delete)                                                                                                                                                                         |
@@ -177,6 +178,7 @@ See [CLI Usage](#cli-usage) for commands, or run `msteams` for the command list.
 | `teams_search_people`         | Search for people by name or email                                             |
 | `teams_get_frequent_contacts` | Get frequently contacted people (useful for name resolution)                   |
 | `teams_get_person`            | Resolve one or more MRIs to full profiles (name, email, job title, department) |
+| `teams_get_availability`      | Free/busy times, working hours and automatic reply of up to 20 people          |
 | `teams_get_chat`              | Get conversation ID for 1:1 chat with a person                                 |
 | `teams_create_group_chat`     | Create a new group chat with multiple people (2+ others)                       |
 
@@ -218,13 +220,14 @@ See [CLI Usage](#cli-usage) for commands, or run `msteams` for the command list.
 ### Calendar & Meetings
 
 
-| Tool                   | Description                                                            |
-| ---------------------- | ---------------------------------------------------------------------- |
-| `teams_get_meetings`   | Get meetings from calendar (defaults to next 7 days)                   |
-| `teams_get_transcript` | Get meeting transcript (requires `threadId` from `teams_get_meetings`) |
+| Tool                       | Description                                                                          |
+| -------------------------- | ------------------------------------------------------------------------------------ |
+| `teams_get_meetings`       | Get meetings from calendar (defaults to next 7 days)                                 |
+| `teams_get_transcript`     | Get meeting transcript (requires `threadId` from `teams_get_meetings`)               |
+| `teams_respond_to_meeting` | Accept, tentatively accept or decline an invite (one occurrence or the whole series) |
 
 
-`teams_get_meetings` returns: subject, times, organiser, join URL, `threadId` for meeting chat. Use `threadId` with `teams_get_thread` to read meeting chat, or with `teams_get_transcript` to get the full transcript with speakers and timestamps.
+`teams_get_meetings` returns: subject, times, organiser, join URL, `threadId` for meeting chat. Use `threadId` with `teams_get_thread` to read meeting chat, or with `teams_get_transcript` to get the full transcript with speakers and timestamps. Its `id` is the Graph event id, which `teams_respond_to_meeting` uses to answer the invite through Microsoft Graph.
 
 ### Files
 
@@ -235,9 +238,9 @@ See [CLI Usage](#cli-usage) for commands, or run `msteams` for the command list.
 | `teams_download_file`    | Download a shared file, pasted picture or assignment attachment    |
 
 
-`teams_get_shared_files` returns both files (name, extension, URL, size) and links (URL, title), along with who shared each item. Works for channels, group chats, 1:1 chats, and meeting chats.
+`teams_get_shared_files` returns both files (name, extension, URL, size, and for chat uploads the sharing link `shareUrl`) and links (URL, title), along with who shared each item. Works for channels, group chats, 1:1 chats, and meeting chats.
 
-`teams_download_file` takes a file's `webUrl` from `teams_get_shared_files`, or an attachment's `fileUrl` from `teams_get_assignment`. It downloads through Microsoft Graph using the Teams client's own access, so no extra sign-in is needed. Files stream straight to disk, never overwrite an existing file, and are removed if the download fails part-way. Links and Microsoft Forms aren't files and can't be downloaded.
+`teams_download_file` takes a file's `shareUrl` (or its `webUrl` when it has none) from `teams_get_shared_files`, or an attachment's `fileUrl` from `teams_get_assignment`. It downloads through Microsoft Graph using the Teams client's own access, so no extra sign-in is needed. Like Teams, it opens a sharing link as if you clicked it, so a file someone shared in a chat downloads even if you have not opened it yet. Files stream straight to disk, never overwrite an existing file, and are removed if the download fails part-way. Links and Microsoft Forms aren't files and can't be downloaded.
 
 Pictures pasted in a message are not shared files. `teams_get_message` and `teams_get_thread` return their URLs in `imageUrls`, and `teams_download_file` saves them in full size.
 
@@ -277,6 +280,7 @@ from:sarah@company.com     # Messages/emails from person
 sent:2026-01-20            # From specific date
 sent:>=2026-01-15          # Since date
 in:project-alpha           # Messages in channel (Teams only)
+is:Channels                # Only channels; also is:Chats, is:Meetings (Teams only)
 subject:"budget"           # By subject (email)
 "Rob Smith"                # Find @mentions (name in quotes)
 hasattachment:true         # With files

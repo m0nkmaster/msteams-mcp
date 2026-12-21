@@ -22,8 +22,10 @@ This is a test script for verifying all MCP tools work correctly before release.
 | `teams_search_email` | Search emails in your mailbox (same auth as Teams) |
 | `teams_get_email` | Read a full email (body, recipients, attachments) by id from teams_search_email |
 | `teams_find_channel` | Find channels by name (your teams + org-wide) |
+| `teams_list_teams` | List your teams and all their channels |
 | `teams_search_people` | Search for people by name or email |
 | `teams_get_frequent_contacts` | Get frequently contacted people (for name resolution) |
+| `teams_get_availability` | Get free/busy times, working hours and automatic replies by email |
 
 ### Reading Messages
 | Tool | Purpose |
@@ -71,6 +73,7 @@ This is a test script for verifying all MCP tools work correctly before release.
 |------|---------|
 | `teams_get_meetings` | Get meetings from calendar (defaults to next 7 days, set startDate to past for recent) |
 | `teams_get_transcript` | Get meeting transcript (requires threadId from teams_get_meetings) |
+| `teams_respond_to_meeting` | Accept, tentatively accept or decline an invite (id from teams_get_meetings) |
 
 ### Favourites
 | Tool | Purpose |
@@ -187,7 +190,7 @@ When reading channel messages with `teams_get_thread`:
 1. teams_get_favorites or teams_find_channel → get a conversationId
 2. teams_get_shared_files conversationId="..." → list files with names, URLs, sizes, who shared them
 3. Use skipToken from response to paginate if there are more files
-4. teams_download_file url="<a File item's webUrl>" outputPath="/tmp/file.docx" → saved file with size and SHA-256
+4. teams_download_file url="<a File item's shareUrl, or its webUrl>" outputPath="/tmp/file.docx" → saved file with size and SHA-256
 5. Repeat step 4 with the same outputPath → must fail (never overwrites)
 ```
 

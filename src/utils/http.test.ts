@@ -69,7 +69,7 @@ describe('httpRequest', () => {
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.error.code).toBe('AUTH_REQUIRED');
+      expect(result.error.code).toBe('ACCESS_DENIED');
     }
   });
 

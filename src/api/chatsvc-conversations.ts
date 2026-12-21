@@ -9,9 +9,10 @@ import { httpRequest } from '../utils/http.js';
 import { CHATSVC_API, getSkypeAuthHeaders } from '../utils/api-config.js';
 import { type Result, ok } from '../types/result.js';
 import { requireMessageAuthWithConfig } from '../utils/auth-guards.js';
-import { stripHtml } from '../utils/parsers.js';
+import { describeSystemEvent, parseSystemMessage, stripHtml } from '../utils/parsers.js';
 import { cursorFromBackwardLink, extractOneOnOneMemberIds, getRoster } from './chatsvc-messaging.js';
 import { resolveNames } from './profile-api.js';
+import { getMyTeamsAndChannels } from './csa-api.js';
 import { forEachWithConcurrency } from './chatsvc-common.js';
 import { CHATSVC_FETCH_CONCURRENCY, DEFAULT_THREAD_LIMIT, MRI_BOT_PREFIX, MRI_ORGID_PREFIX } from '../constants.js';
 
@@ -21,7 +22,7 @@ const PREVIEW_MAX_LENGTH = 120;
 /** Member names a display name lists before the rest become a count. */
 const DISPLAY_NAME_MEMBERS = 3;
 
-/** Conversation type, derived from the conversation ID. */
+/** Conversation type, from chatsvc's thread properties or the conversation ID. */
 export type ChatType = 'channel' | 'meeting' | 'group' | 'oneOnOne' | 'chat';
 
 /** A summarised conversation as returned by the chat list. */
@@ -32,11 +33,14 @@ export interface ChatSummary {
   /**
    * Name for a 1:1 chat or a group chat without a topic, built from its
    * members the way Teams names them: the other person, or up to three
-   * members and a count of the rest. Unset when the chat has a topic or the
-   * names could not be read.
+   * members and a count of the rest. A channel without a topic (a team's
+   * General channel) gets the channel name. Unset when the chat has a topic
+   * or the names could not be read.
    */
   displayName?: string;
   chatType: ChatType;
+  /** For channels: the name of the team. */
+  teamName?: string;
   /** ISO timestamp of the last message, or empty if unknown. */
   lastMessageTime: string;
   /** Display name of the last message's sender. */
@@ -51,8 +55,23 @@ export interface GetConversationsResult {
   nextPage?: string;
 }
 
-/** Classifies a conversation type from its ID. */
-function classifyChatType(id: string): ChatType {
+/**
+ * Classifies a conversation from chatsvc's `threadProperties.threadType`, or
+ * from its ID when that is missing. The ID alone is not enough: channels and
+ * group chats created long ago both have `@thread.skype` IDs.
+ */
+export function classifyChatType(id: string, threadProperties: Record<string, unknown> = {}): ChatType {
+  switch (threadProperties.threadType) {
+    case 'topic': // a channel
+    case 'space': // a team's General channel
+      return 'channel';
+    case 'meeting':
+      return 'meeting';
+    case 'chat':
+      return threadProperties.productThreadType === 'OneToOneChat' || id.includes('@unq.gbl.spaces')
+        ? 'oneOnOne'
+        : 'group';
+  }
   if (id.includes('meeting_')) return 'meeting';
   if (id.includes('@thread.tacv2')) return 'channel';
   if (id.includes('@unq.gbl.spaces')) return 'oneOnOne';
@@ -86,14 +105,20 @@ export function parseConversation(raw: Record<string, unknown>): ChatSummary | n
   const lastMessageFrom =
     typeof lastMessage.imdisplayname === 'string' ? lastMessage.imdisplayname : '';
   const rawContent = typeof lastMessage.content === 'string' ? lastMessage.content : '';
+  const messageType = typeof lastMessage.messagetype === 'string' ? lastMessage.messagetype : undefined;
+  const properties = lastMessage.properties && typeof lastMessage.properties === 'object'
+    ? lastMessage.properties as Record<string, unknown>
+    : undefined;
+  // System events (members added, calls) would strip to timestamps and MRIs, so describe them.
+  const systemEvent = parseSystemMessage(messageType, rawContent, properties);
 
   return {
     conversationId: id,
     topic,
-    chatType: classifyChatType(id),
+    chatType: classifyChatType(id, threadProperties),
     lastMessageTime,
     lastMessageFrom,
-    lastMessagePreview: truncatePreview(stripHtml(rawContent)),
+    lastMessagePreview: truncatePreview(systemEvent ? describeSystemEvent(systemEvent) : stripHtml(rawContent)),
   };
 }
 
@@ -144,9 +169,28 @@ async function addDisplayNames(chats: ChatSummary[], selfMri: string): Promise<v
 }
 
 /**
+ * Sets `teamName` on channels, and `displayName` on channels without a topic
+ * (a team's General channel), from one teams list request. A failure only
+ * leaves them unset.
+ */
+async function addChannelNames(chats: ChatSummary[]): Promise<void> {
+  const channels = chats.filter(c => c.chatType === 'channel');
+  if (channels.length === 0) return;
+  const teams = await getMyTeamsAndChannels();
+  if (!teams.ok) return;
+  const byId = new Map(teams.value.teams.flatMap(team => team.channels.map(channel => [channel.channelId.toLowerCase(), channel] as const)));
+  for (const chat of channels) {
+    const channel = byId.get(chat.conversationId.toLowerCase());
+    if (!channel) continue;
+    chat.teamName = channel.teamName;
+    if (!chat.topic) chat.displayName = channel.channelName;
+  }
+}
+
+/**
  * Lists the user's recent conversations (chats, group chats, meetings and
  * channels), newest activity first, capped at `limit`. With `includeDisplayNames`, 1:1 chats and group
- * chats without a topic get a `displayName` built from their members.
+ * chats without a topic get a `displayName` built from their members, and channels get their team name.
  */
 export async function getConversations(
   options: { limit?: number; page?: string; includeDisplayNames?: boolean } = {}
@@ -182,7 +226,9 @@ export async function getConversations(
     .map(c => parseConversation(c as Record<string, unknown>))
     .filter((c): c is ChatSummary => c !== null)
     .slice(0, limit);
-  if (options.includeDisplayNames) await addDisplayNames(conversations, auth.userMri);
+  if (options.includeDisplayNames) {
+    await Promise.all([addDisplayNames(conversations, auth.userMri), addChannelNames(conversations)]);
+  }
 
   return ok({ conversations, nextPage: cursorFromBackwardLink(response.value.data._metadata?.backwardLink) });
 }

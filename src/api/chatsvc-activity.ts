@@ -21,15 +21,22 @@ export type ActivityType = 'mention' | 'reaction' | 'reply' | 'message' | 'unkno
 
 /** An activity item from the notifications feed. */
 export interface ActivityItem {
-  /** Activity/message ID. */
+  /** Activity ID in the feed. */
   id: string;
   /** Type of activity (mention, reaction, reply, etc.). */
   type: ActivityType;
-  /** Activity content (HTML stripped). */
+  /** Teams' own activity type, e.g. "mentionInChat", "reactionInChat", "msGraph". */
+  activityType?: string;
+  /** Teams' own subtype: the emoji key for a reaction, "everyone" for an @everyone mention. */
+  activitySubtype?: string;
+  /**
+   * Activity content (HTML stripped). When the feed item has no content of its own,
+   * Teams' preview of the source message (for a reaction, the message reacted to).
+   */
   content: string;
   /** Raw content type from API. */
   contentType: string;
-  /** Sender information. */
+  /** Who did it: the author of a mention or reply, or the person who reacted. */
   sender: {
     mri: string;
     displayName?: string;
@@ -38,6 +45,8 @@ export interface ActivityItem {
   timestamp: string;
   /** The source conversation ID (where the activity happened). */
   conversationId?: string;
+  /** ID of the message the activity is about, in conversationId (use with teams_get_message). */
+  messageId?: string;
   /** The conversation/thread topic name. */
   topic?: string;
   /** Direct link to the activity in Teams. */
@@ -58,10 +67,51 @@ export interface GetActivityResult {
 // Internal Helpers
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** What Teams says about a feed item in `properties.activity`. */
+interface ActivityDetails {
+  activityType?: string;
+  activitySubtype?: string;
+  sourceThreadId?: string;
+  sourceMessageId?: string;
+  sourceReplyChainId?: string;
+  sourceUserId?: string;
+  sourceUserImDisplayName?: string;
+  sourceThreadTopic?: string;
+  messagePreview?: string;
+}
+
+/** Reads `properties.activity`, keeping only non-empty strings (IDs come as numbers). */
+function readActivityDetails(value: unknown): ActivityDetails {
+  const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+  const text = (v: unknown): string | undefined =>
+    typeof v === 'string' ? v || undefined : typeof v === 'number' ? String(v) : undefined;
+  return {
+    activityType: text(raw.activityType),
+    activitySubtype: text(raw.activitySubtype),
+    sourceThreadId: text(raw.sourceThreadId),
+    sourceMessageId: text(raw.sourceMessageId),
+    sourceReplyChainId: text(raw.sourceReplyChainId),
+    sourceUserId: text(raw.sourceUserId),
+    sourceUserImDisplayName: text(raw.sourceUserImDisplayName),
+    sourceThreadTopic: text(raw.sourceThreadTopic),
+    messagePreview: text(raw.messagePreview),
+  };
+}
+
 /**
- * Determines the activity type from message content and properties.
+ * Determines the activity type. Teams' own activityType wins when present
+ * ("mentionInChat", "reactionInChat", ...): reactions and @everyone mentions
+ * have no content to detect them from.
  */
-function detectActivityType(msg: Record<string, unknown>): ActivityType {
+function detectActivityType(msg: Record<string, unknown>, activityType?: string): ActivityType {
+  if (activityType) {
+    const lower = activityType.toLowerCase();
+    if (lower.includes('mention')) return 'mention';
+    if (lower.includes('reaction')) return 'reaction';
+    if (lower.includes('reply')) return 'reply';
+    return 'unknown';
+  }
+
   const content = msg.content as string || '';
   const messageType = msg.messagetype as string || '';
   
@@ -87,6 +137,87 @@ function detectActivityType(msg: Record<string, unknown>): ActivityType {
   }
   
   return 'unknown';
+}
+
+/**
+ * Parses one raw feed item, or returns null for control/system items.
+ *
+ * Feed items for reactions, @everyone mentions and calendar updates have
+ * empty content and display name, and a `from` that is a contacts URL. The
+ * details live in `properties.activity`: who did it, the source conversation
+ * and message, and a preview, so those are preferred when present.
+ */
+export function parseActivityItem(msg: RawChatsvcMessage): ActivityItem | null {
+  // Skip control/system messages that aren't relevant
+  const messageType = msg.messagetype;
+  if (!messageType || 
+      messageType.startsWith('Control/') || 
+      messageType === 'ThreadActivity/AddMember' ||
+      messageType === 'ThreadActivity/DeleteMember') {
+    return null;
+  }
+
+  const id = msg.id || msg.originalarrivaltime;
+  if (!id) return null;
+
+  // Safely extract timestamp - returns null if no valid timestamp found
+  const timestamp = extractActivityTimestamp(msg);
+  if (!timestamp) return null;
+
+  const activity = readActivityDetails(msg.properties?.activity);
+  const content = msg.content || '';
+  const contentType = msg.messagetype || 'Text';
+
+  // Source conversation: Teams names it in properties.activity. Otherwise prefer
+  // clumpId over a virtual conversationid like "48:notifications", which
+  // doesn't work for deep links.
+  const rawConversationId = msg.conversationid || msg.conversationId;
+  const isVirtualConversation = rawConversationId?.startsWith(VIRTUAL_CONVERSATION_PREFIX);
+  const conversationId = activity.sourceThreadId
+    ?? ((isVirtualConversation && msg.clumpId) ? msg.clumpId : rawConversationId);
+  // A message ID only means something next to the thread it belongs to
+  const messageId = activity.sourceThreadId ? activity.sourceMessageId : undefined;
+
+  const topic = msg.threadtopic || msg.topic || activity.sourceThreadTopic;
+
+  // Link to the source message when known. Only real conversations (19:...)
+  // make working deep links; not 48:notifications or clump IDs.
+  const linkMessageId = messageId ?? id;
+  let activityLink: string | undefined;
+  if (conversationId?.startsWith('19:') && /^\d+$/.test(linkMessageId)) {
+    const parentMessageId = activity.sourceReplyChainId && activity.sourceReplyChainId !== linkMessageId
+      ? activity.sourceReplyChainId
+      : undefined;
+    activityLink = buildMessageLink({
+      conversationId,
+      messageId: linkMessageId,
+      tenantId: getTenantId() ?? undefined,
+      parentMessageId,
+      teamsBaseUrl: getTeamsBaseUrl(),
+    });
+  }
+
+  // Extract links before stripping HTML
+  const links = extractLinks(content);
+
+  return {
+    id,
+    type: detectActivityType(msg, activity.activityType),
+    activityType: activity.activityType,
+    activitySubtype: activity.activitySubtype,
+    content: stripHtml(content) || stripHtml(activity.messagePreview ?? ''),
+    contentType,
+    sender: {
+      mri: activity.sourceUserId ?? msg.from ?? '',
+      displayName: activity.sourceUserImDisplayName || msg.imdisplayname || msg.displayName || undefined,
+    },
+    timestamp,
+    conversationId,
+    messageId,
+    topic,
+    activityLink,
+    links: links.length > 0 ? links : undefined,
+  };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -151,78 +282,9 @@ export async function getActivityFeed(
     });
   }
 
-  const activities: ActivityItem[] = [];
-
-  for (const raw of rawMessages) {
-    const msg = raw as RawChatsvcMessage;
-
-    // Skip control/system messages that aren't relevant
-    const messageType = msg.messagetype;
-    if (!messageType || 
-        messageType.startsWith('Control/') || 
-        messageType === 'ThreadActivity/AddMember' ||
-        messageType === 'ThreadActivity/DeleteMember') {
-      continue;
-    }
-
-    const id = msg.id || msg.originalarrivaltime;
-    if (!id) continue;
-
-    const content = msg.content || '';
-    const contentType = msg.messagetype || 'Text';
-
-    const fromMri = msg.from || '';
-    const displayName = msg.imdisplayname || msg.displayName;
-
-    // Safely extract timestamp - returns null if no valid timestamp found
-    const timestamp = extractActivityTimestamp(msg);
-    if (!timestamp) continue;
-
-    // Get source conversation - prefer clumpId (actual source) over conversationid
-    // Some activity items have conversationid as "48:notifications" (the virtual conversation)
-    // which doesn't work for deep links. clumpId contains the real source conversation.
-    const rawConversationId = msg.conversationid || msg.conversationId;
-    const clumpId = msg.clumpId;
-    
-    // Use clumpId if conversationid is a virtual conversation (48:xxx format)
-    const isVirtualConversation = rawConversationId?.startsWith(VIRTUAL_CONVERSATION_PREFIX);
-    const conversationId = (isVirtualConversation && clumpId) ? clumpId : rawConversationId;
-    
-    const topic = msg.threadtopic || msg.topic;
-
-    // Build activity link if we have a valid source conversation context
-    // Skip virtual conversations (48:xxx) as they don't produce working deep links
-    let activityLink: string | undefined;
-    if (conversationId && !conversationId.startsWith(VIRTUAL_CONVERSATION_PREFIX) && /^\d+$/.test(id)) {
-      activityLink = buildMessageLink({
-        conversationId,
-        messageId: id,
-        tenantId: getTenantId() ?? undefined,
-        teamsBaseUrl: getTeamsBaseUrl(),
-      });
-    }
-
-    const activityType = detectActivityType(msg);
-
-    // Extract links before stripping HTML
-    const links = extractLinks(content);
-
-    activities.push({
-      id,
-      type: activityType,
-      content: stripHtml(content),
-      contentType,
-      sender: {
-        mri: fromMri,
-        displayName,
-      },
-      timestamp,
-      conversationId,
-      topic,
-      activityLink,
-      links: links.length > 0 ? links : undefined,
-    });
-  }
+  const activities = rawMessages
+    .map(raw => parseActivityItem(raw as RawChatsvcMessage))
+    .filter((item): item is ActivityItem => item !== null);
 
   // Sort by timestamp (newest first for activity feed)
   activities.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());

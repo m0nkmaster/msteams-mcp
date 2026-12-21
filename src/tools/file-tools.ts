@@ -38,7 +38,7 @@ export const DownloadFileInputSchema = z.object({
 
 const getSharedFilesToolDefinition: Tool = {
   name: 'teams_get_shared_files',
-  description: 'Get files and links shared in a Teams conversation. Returns file names, URLs, extensions, sizes, and who shared them. Works for channels, group chats, 1:1 chats, and meeting chats. Use the conversationId from other tools (teams_get_favorites, teams_search, teams_find_channel, teams_get_chat). Supports pagination via skipToken for conversations with many files. To save the contents of a File item locally, pass its webUrl to teams_download_file.',
+  description: 'Get files and links shared in a Teams conversation. Returns file names, URLs, extensions, sizes, and who shared them. Works for channels, group chats, 1:1 chats, and meeting chats. Use the conversationId from other tools (teams_get_favorites, teams_search, teams_find_channel, teams_get_chat). Supports pagination via skipToken for conversations with many files. To save the contents of a File item locally, pass its shareUrl to teams_download_file (or its webUrl when it has no shareUrl).',
   inputSchema: {
     type: 'object',
     properties: {
@@ -92,11 +92,11 @@ export const getSharedFilesTool: RegisteredTool<typeof GetSharedFilesInputSchema
 const downloadFileToolDefinition: Tool = {
   name: 'teams_download_file',
   description:
-    "Download a Teams file to a local path. Accepts the webUrl of a File item from teams_get_shared_files (SharePoint/OneDrive: chat uploads and channel files, including Doc.aspx viewer links), an imageUrls entry of a message from teams_get_message or teams_get_thread (a picture pasted in the message; use a .png path), or the fileUrl of an assignment attachment or submission file from teams_get_assignment (a Microsoft Graph drive-item URL). Link items, Microsoft Forms and other URLs are not files and cannot be downloaded. Saves the raw file to an absolute path on the MCP server machine and returns its name, size, content type and SHA-256. The parent directory must exist and existing files are never overwritten. Streams to disk with no size limit; a transfer that stalls for 30 seconds is cancelled and the partial file removed. Respects the owner's download block. Uses the existing Teams session (no extra sign-in): the messaging token for pictures, Microsoft Graph for everything else; if Graph is unavailable only this tool fails, and no other Teams tool is affected.",
+    "Download a Teams file to a local path. Accepts the shareUrl or webUrl of a File item from teams_get_shared_files (SharePoint/OneDrive: chat uploads and channel files, including Doc.aspx viewer links; use shareUrl when the item has one, because a file in another person's OneDrive may refuse its webUrl until you have opened it once), an imageUrls entry of a message from teams_get_message or teams_get_thread (a picture pasted in the message; use a .png path), or the fileUrl of an assignment attachment or submission file from teams_get_assignment (a Microsoft Graph drive-item URL). Link items, Microsoft Forms and other URLs are not files and cannot be downloaded. Saves the raw file to an absolute path on the MCP server machine and returns its name, size, content type and SHA-256. The parent directory must exist and existing files are never overwritten. Streams to disk with no size limit; a transfer that stalls for 30 seconds is cancelled and the partial file removed. Respects the owner's download block. Opens sharing links the way Teams does when you click them. Uses the existing Teams session (no extra sign-in): the messaging token for pictures, Microsoft Graph for everything else; if Graph is unavailable only this tool fails, and no other Teams tool is affected.",
   inputSchema: {
     type: 'object',
     properties: {
-      url: { type: 'string', description: "A File item's webUrl from teams_get_shared_files, an imageUrls entry of a message, or an attachment's fileUrl from teams_get_assignment." },
+      url: { type: 'string', description: "A File item's shareUrl (or webUrl when it has none) from teams_get_shared_files, an imageUrls entry of a message, or an attachment's fileUrl from teams_get_assignment." },
       outputPath: { type: 'string', description: 'Absolute destination file path on the MCP server machine. Must not already exist; the parent directory must exist.' },
     },
     required: ['url', 'outputPath'],

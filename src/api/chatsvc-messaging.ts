@@ -11,14 +11,20 @@ import { CHATSVC_API, getMessagingHeaders, getSkypeAuthHeaders } from '../utils/
 import { ErrorCode, createError } from '../types/errors.js';
 import { type Result, ok, err } from '../types/result.js';
 import { getUserDisplayName } from '../auth/token-extractor.js';
+import { parseMessageCards, type MessageCard } from '../utils/parsers-cards.js';
 import { requireMessageAuth, requireMessageAuthWithConfig, getTeamsBaseUrl, getTenantId } from '../utils/auth-guards.js';
-import { stripHtml, extractLinks, buildMessageLink, buildOneOnOneConversationId, extractObjectId, markdownToTeamsHtml, hasMarkdownFormatting, escapeHtmlChars, sanitizeLinkUrl, parseReactions, type ExtractedLink, type Reaction, type ReactionSummary } from '../utils/parsers.js';
+import { stripHtml, extractLinks, buildMessageLink, buildOneOnOneConversationId, extractObjectId, markdownToTeamsHtml, hasMarkdownFormatting, escapeHtmlChars, sanitizeLinkUrl, parseReactions, parseSystemMessage, systemEventMris, describeSystemEvent, type ExtractedLink, type Reaction, type ReactionSummary, type SystemEvent } from '../utils/parsers.js';
 import { resolveNames } from './profile-api.js';
+import { extractSenderMri } from '../utils/parsers-identifiers.js';
 import { SELF_CHAT_ID, MRI_ORGID_PREFIX, DEFAULT_WAIT_SECONDS, DEFAULT_WAIT_INTERVAL_SECONDS, MAX_WAIT_SECONDS } from '../constants.js';
 import { formatHumanReadableDate } from './chatsvc-common.js';
+import { parseMessageFiles, type MessageFile } from '../utils/parsers-files.js';
 import { z } from 'zod';
+import { withQuote, type QuoteReply } from './chatsvc-quote-reply.js';
 import type { RawChatsvcMessage, RawConversationResponse, RawCreateThreadResponse } from '../types/api-responses.js';
+import { splitQuotedReply, type QuotedMessage } from '../utils/parsers-quotes.js';
 import type { ChatFileEntry } from '../types/teams.js';
+import { parseMentions, type MessageMention } from '../utils/parsers-mentions.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -42,13 +48,21 @@ export interface ThreadMessage {
     displayName?: string;
   };
   timestamp: string;
+  /** When the message was last edited (ISO 8601); absent if it never was. */
+  editedAt?: string;
   /** Human-readable date with day of week, e.g., "Friday, January 30, 2026, 10:45 AM UTC" */
   when?: string;
+  /** For a quote-reply: the message it quotes. The quote is not part of content. */
+  quotedMessage?: QuotedMessage;
   conversationId: string;
   clientMessageId?: string;
   isFromMe?: boolean;
   messageLink?: string;
+  /** Summaries of app cards in the message (forms, link previews): title, text and links. */
+  cards?: MessageCard[];
   links?: ExtractedLink[];
+  /** People and groups @mentioned in the message (person, everyone, channel or tag). */
+  mentions?: MessageMention[];
   /** For channel messages: the ID of the thread root post (if this is a reply within a thread) */
   threadRootId?: string;
   /** True if this message is a reply within a channel thread (not a top-level post) */
@@ -59,6 +73,8 @@ export interface ThreadMessage {
   reactions?: Reaction[];
   /** Reaction counts keyed by emoji (e.g. { like: 3, heart: 1 }). */
   reactionSummary?: ReactionSummary;
+  /** Files attached to the message (name, type, and a URL for teams_download_file). */
+  files?: MessageFile[];
 }
 
 /** Result of getting thread messages. */
@@ -67,6 +83,8 @@ export interface GetThreadResult {
   messages: ThreadMessage[];
   /** Opaque cursor for the next-older page; absent when there is no older history. */
   olderCursor?: string;
+  /** Items of this page left out of messages (added members, control events, deleted messages). */
+  skippedCount?: number;
 }
 
 /** Result of editing a message. */
@@ -112,6 +130,12 @@ export interface SendMessageOptions {
    * are part of the same flat conversation.
    */
   replyToMessageId?: string;
+  /**
+   * A message to answer with a quote of it, like Reply in a Teams chat (see
+   * `fetchQuoteReply()`): the message starts with the quoted author and a
+   * short preview. Meant for chats, which have no threads.
+   */
+  quote?: QuoteReply;
   /**
    * How to interpret the content. Defaults to `markdown` (convert markdown +
    * @mentions + links to Teams HTML — the historical behaviour). Use `text` to
@@ -183,7 +207,8 @@ export function generateClientMessageId(): string {
  * - Reply to a thread: provide the channel's conversationId AND replyToMessageId
  * 
  * For chats (1:1, group, meeting), all messages go to the same conversation
- * without threading - just provide the conversationId.
+ * without threading - just provide the conversationId. To answer one message
+ * there, pass its quote.
  */
 export async function sendMessage(
   conversationId: string,
@@ -196,7 +221,7 @@ export async function sendMessage(
   }
   const { auth, region, baseUrl } = authResult.value;
 
-  const { replyToMessageId, contentType = 'markdown', subject, scheduleAt, files } = options;
+  const { replyToMessageId, quote, contentType = 'markdown', subject, scheduleAt, files } = options;
   const displayName = getUserDisplayName() || 'User';
 
   const clientMessageId = generateClientMessageId();
@@ -211,6 +236,12 @@ export async function sendMessage(
       return err(createError(
         ErrorCode.INVALID_INPUT,
         'Scheduled messages cannot include @mentions or attachments, or be thread replies. Remove scheduleAt, or the mention/attachments/replyToMessageId.'
+      ));
+    }
+    if (quote) {
+      return err(createError(
+        ErrorCode.INVALID_INPUT,
+        'Scheduled messages cannot quote a message. Remove scheduleAt or quoteMessageId.'
       ));
     }
     const parsedTime = parseScheduleTime(scheduleAt);
@@ -241,10 +272,10 @@ export async function sendMessage(
     return ok({ messageId: clientMessageId, scheduledFor: parsedTime.value.iso });
   }
 
-  // Build the message body
+  // Build the message body (a quote-reply is HTML that starts with the quote)
   const body: Record<string, unknown> = {
-    content: resolved.content,
-    messagetype: resolved.messagetype,
+    content: quote ? withQuote(quote, resolved.content, resolved.messagetype) : resolved.content,
+    messagetype: quote ? 'RichText/Html' : resolved.messagetype,
     contenttype: 'text',
     imdisplayname: displayName,
     clientmessageid: clientMessageId,
@@ -260,6 +291,9 @@ export async function sendMessage(
   }
   if (files && files.length > 0) {
     properties.files = JSON.stringify(files);
+  }
+  if (quote) {
+    properties.qtdMsgs = JSON.stringify([quote.reference]);
   }
   if (Object.keys(properties).length > 0) {
     body.properties = properties;
@@ -377,9 +411,10 @@ export async function getMessage(
     ));
   }
 
-  const content = msg.content || '';
+  const { content, quotedMessage } = splitQuotedReply(msg.content || '');
+  await fillQuotedSenderNames(quotedMessage ? [quotedMessage] : []);
   const contentType = msg.messagetype || 'Text';
-  const fromMri = msg.from || '';
+  const fromMri = extractSenderMri(msg.from);
   const displayName = msg.imdisplayname || msg.displayName;
 
   const timestamp = msg.originalarrivaltime ||
@@ -403,30 +438,36 @@ export async function getMessage(
   const when = formatHumanReadableDate(timestamp);
 
   const { reactions, reactionSummary } = parseReactions(msg);
+  const systemEvent = parseSystemMessage(contentType, content, msg.properties);
 
-  // Enrich reactor names via fetchShortProfile batch API
-  await enrichReactionNamesFromProfiles(reactions);
+  // Reactor names and the people a system message names, in one fetchShortProfile batch
+  const names = await resolveMessageNames(reactions, systemEvent ? systemEventMris(systemEvent) : []);
 
   return ok({
     id,
-    content: stripHtml(content),
+    content: systemEvent ? describeSystemEvent(systemEvent, names) : stripHtml(content),
     contentType,
     sender: {
       mri: fromMri,
       displayName,
     },
     timestamp,
+    editedAt: messageEditedAt(msg),
     when: when || undefined,
+    quotedMessage,
     conversationId,
     clientMessageId: msg.clientmessageid,
     isFromMe: fromMri === auth.userMri,
     messageLink,
+    cards: parseMessageCards(msg),
     links: links.length > 0 ? links : undefined,
+    mentions: parseMentions(msg),
     threadRootId: isThreadReply ? rootMessageId : undefined,
     isThreadReply: isThreadReply || undefined,
     imageUrls: parseImageUrls(content),
     reactions,
     reactionSummary,
+    files: parseMessageFiles(msg),
   });
 }
 
@@ -482,6 +523,7 @@ export async function getThreadMessages(
   const olderCursor = cursorFromBackwardLink(response.value.data._metadata?.backwardLink);
 
   const messages: ThreadMessage[] = [];
+  const systemEvents: Array<[ThreadMessage, SystemEvent]> = [];
 
   for (const raw of rawMessages) {
     const msg = raw as RawChatsvcMessage;
@@ -500,10 +542,10 @@ export async function getThreadMessages(
     const id = msg.id || msg.originalarrivaltime;
     if (!id) continue;
 
-    const content = msg.content || '';
+    const { content, quotedMessage } = splitQuotedReply(msg.content || '');
     const contentType = msg.messagetype || 'Text';
 
-    const fromMri = msg.from || '';
+    const fromMri = extractSenderMri(msg.from);
     const displayName = msg.imdisplayname || msg.displayName;
 
     const timestamp = msg.originalarrivaltime ||
@@ -533,6 +575,7 @@ export async function getThreadMessages(
     const when = formatHumanReadableDate(timestamp);
 
     const { reactions, reactionSummary } = parseReactions(msg);
+    const systemEvent = parseSystemMessage(contentType, content, msg.properties);
 
     messages.push({
       id,
@@ -543,25 +586,33 @@ export async function getThreadMessages(
         displayName,
       },
       timestamp,
+      editedAt: messageEditedAt(msg),
       when: when || undefined,
+      quotedMessage,
       conversationId,
       clientMessageId: msg.clientmessageid,
       isFromMe: fromMri === auth.userMri,
       messageLink,
+      cards: parseMessageCards(msg),
       links: links.length > 0 ? links : undefined,
+      mentions: parseMentions(msg),
       threadRootId: isThreadReply ? rootMessageId : undefined,
       isThreadReply: isThreadReply || undefined,
       imageUrls: parseImageUrls(content),
       reactions,
       reactionSummary,
+      files: parseMessageFiles(msg),
     });
+    if (systemEvent) systemEvents.push([messages[messages.length - 1], systemEvent]);
   }
 
-  // Enrich reactor names via fetchShortProfile batch API.
-  // Collects all unresolved reactor MRIs across all messages and resolves
-  // them in a single batch call.
+  // Resolve reactor names and the people system messages name, across all
+  // messages, in a single fetchShortProfile batch call.
   const allReactions = messages.flatMap(m => m.reactions ?? []);
-  await enrichReactionNamesFromProfiles(allReactions);
+  const names = await resolveMessageNames(allReactions, systemEvents.flatMap(([, event]) => systemEventMris(event)));
+  for (const [message, event] of systemEvents) message.content = describeSystemEvent(event, names);
+
+  await fillQuotedSenderNames(messages.flatMap(m => m.quotedMessage ? [m.quotedMessage] : []));
 
   // Sort by timestamp - default to newest-first (desc) for "what's latest" use cases
   const order = options.order ?? 'desc';
@@ -577,7 +628,23 @@ export async function getThreadMessages(
     conversationId,
     messages,
     olderCursor,
+    skippedCount: (rawMessages.length - messages.length) || undefined,
   });
+}
+
+/**
+ * Fills in quoted authors whose name the quote does not carry (some clients
+ * write a "Display Name" placeholder), in one fetchShortProfile batch.
+ */
+async function fillQuotedSenderNames(quotes: QuotedMessage[]): Promise<void> {
+  const unnamed = quotes.flatMap(q => q.sender && !q.sender.displayName ? [q.sender] : []);
+  if (unnamed.length === 0) return;
+
+  const names = await resolveNames([...new Set(unnamed.map(sender => sender.mri))]);
+  for (const sender of unnamed) {
+    const name = names.get(sender.mri);
+    if (name) sender.displayName = name;
+  }
 }
 
 /**
@@ -608,6 +675,16 @@ export function cursorFromBackwardLink(backwardLink: string | undefined): string
   } catch {
     return undefined;
   }
+}
+
+/**
+ * When a message was last edited (ISO 8601), from chatsvc's
+ * `properties.edittime` (ms since the epoch); undefined if it never was.
+ * `version` is no substitute: it also changes when someone reacts.
+ */
+export function messageEditedAt(message: RawChatsvcMessage): string | undefined {
+  const editedMs = Number(message.properties?.edittime);
+  return editedMs > 0 && editedMs <= 8.64e15 ? new Date(editedMs).toISOString() : undefined;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -859,7 +936,7 @@ export async function extractParticipantNames(
   const senderNames = new Set<string>();
   for (const msg of messages) {
     const m = msg as RawChatsvcMessage;
-    const fromMri = m.from || '';
+    const fromMri = extractSenderMri(m.from);
     const displayName = m.imdisplayname;
 
     if (fromMri === auth.userMri || !displayName) {
@@ -1378,18 +1455,24 @@ export function extractOneOnOneMemberIds(conversationId: string): string[] | nul
   return parts;
 }
 
-/** A thread's member MRIs and whether it is a channel. */
+/** A thread's member MRIs, whether it is a channel, and how far back you can read. */
 export interface Roster {
   members: string[];
   isChannel: boolean;
+  /** Messages before this time (ISO 8601) were not shared with you when you were added. */
+  historySharedFrom?: string;
 }
 
 const rosterSchema = z.object({
-  members: z.array(z.object({ id: z.string().trim().min(1) })),
+  members: z.array(z.object({
+    id: z.string().trim().min(1),
+    // ms since the epoch; 0 means the whole history
+    shareHistoryTime: z.coerce.number().positive().max(8.64e15).optional().catch(undefined),
+  })),
   properties: z.object({ productThreadType: z.string().optional(), threadType: z.string().optional() }).optional(),
 });
 
-/** Fetches a thread's member MRIs and whether it is a channel. */
+/** Fetches a thread's roster (see `Roster`). */
 export async function getRoster(conversationId: string): Promise<Result<Roster>> {
   const authResult = requireMessageAuthWithConfig();
   if (!authResult.ok) return authResult;
@@ -1402,7 +1485,9 @@ export async function getRoster(conversationId: string): Promise<Result<Roster>>
   const parsed = rosterSchema.safeParse(response.value.data);
   if (!parsed.success) return err(createError(ErrorCode.API_ERROR, 'Invalid thread roster from Teams.'));
   const { members, properties } = parsed.data;
+  const sharedFrom = members.find(m => m.id === auth.userMri)?.shareHistoryTime;
   return ok({
+    historySharedFrom: sharedFrom ? new Date(sharedFrom).toISOString() : undefined,
     members: members.map(m => m.id),
     isChannel: isChannelThread(properties?.productThreadType, properties?.threadType?.toLowerCase()),
   });
@@ -1590,29 +1675,23 @@ export async function waitForReply(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Internal Helpers (reaction name enrichment)
+// Internal Helpers (name enrichment)
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Enriches reaction display names via the fetchShortProfile batch API.
- *
- * Collects MRIs missing display names from the given reactions, resolves
- * them in a single batch call, then updates the reaction objects in-place.
+ * Resolves names via the fetchShortProfile batch API, in a single call:
+ * reactors missing a display name (updated in-place) and `otherMris`
+ * (people named in system messages). Returns every name it found.
  */
-async function enrichReactionNamesFromProfiles(reactions?: Reaction[]): Promise<void> {
-  if (!reactions || reactions.length === 0) return;
-
+async function resolveMessageNames(reactions: Reaction[] = [], otherMris: string[] = []): Promise<Map<string, string>> {
   const unresolvedMris = reactions
     .filter(r => !r.user.displayName && r.user.mri)
     .map(r => r.user.mri);
 
-  if (unresolvedMris.length === 0) return;
-
   // Deduplicate MRIs for the batch call
-  const uniqueMris = [...new Set(unresolvedMris)];
+  const uniqueMris = [...new Set([...unresolvedMris, ...otherMris])];
+  if (uniqueMris.length === 0) return new Map();
   const nameMap = await resolveNames(uniqueMris);
-
-  if (nameMap.size === 0) return;
 
   for (const reaction of reactions) {
     if (!reaction.user.displayName) {
@@ -1620,4 +1699,5 @@ async function enrichReactionNamesFromProfiles(reactions?: Reaction[]): Promise<
       if (name) reaction.user.displayName = name;
     }
   }
+  return nameMap;
 }

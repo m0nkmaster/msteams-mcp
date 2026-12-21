@@ -30,6 +30,7 @@ import {
   type SessionState,
 } from './session-store.js';
 import { decodeJwtPayload } from './token-extractor.js';
+import { withSessionLock } from './session-lock.js';
 import { ErrorCode, createError } from '../types/errors.js';
 import { type Result, ok, err } from '../types/result.js';
 import * as log from '../utils/logger.js';
@@ -506,7 +507,14 @@ function updateSkypeCookies(
  * Falls back to browser-based refresh if this fails (e.g., refresh token
  * expired, Conditional Access policy requires interactive auth).
  */
-export async function refreshTokensViaHttp(resource: 'core' | OnDemandResource = 'core'): Promise<Result<void>> {
+export function refreshTokensViaHttp(resource: 'core' | OnDemandResource = 'core'): Promise<Result<void>> {
+  // The session is read here and written back after several requests. The lock
+  // keeps another process from saving a session in between, which this write
+  // would replace with older state.
+  return withSessionLock(() => refreshSessionViaHttp(resource));
+}
+
+async function refreshSessionViaHttp(resource: 'core' | OnDemandResource): Promise<Result<void>> {
   const state = readSessionState();
   if (!state) {
     log.warn('token-refresh-http', 'No session state file found');

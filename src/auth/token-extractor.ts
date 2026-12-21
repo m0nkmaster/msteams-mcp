@@ -16,7 +16,7 @@ import {
 } from './session-store.js';
 import { parseJwtProfile, type UserProfile } from '../utils/parsers.js';
 import { decodeJwtPayload } from '../utils/parsers-people.js';
-import { MRI_TYPE_PREFIX, ORGID_PREFIX, MRI_ORGID_PREFIX, ASSIGNMENTS_APP_ID, GRAPH_AUDIENCES } from '../constants.js';
+import { MRI_TYPE_PREFIX, ORGID_PREFIX, MRI_ORGID_PREFIX, ASSIGNMENTS_APP_ID, GRAPH_AUDIENCES, TEAMS_HOSTS } from '../constants.js';
 
 export { decodeJwtPayload };
 
@@ -332,6 +332,28 @@ export function extractRegionConfig(state?: SessionState): RegionConfig | null {
   return null;
 }
 
+/** True when a cookie domain is a Teams host or one of its subdomains. */
+function isTeamsCookieDomain(domain: string | undefined): boolean {
+  if (!domain) return false;
+  const host = domain.replace(/^\./, '');
+  return TEAMS_HOSTS.some(teamsHost => host === teamsHost || host.endsWith(`.${teamsHost}`));
+}
+
+/**
+ * Value of the named cookie on any Teams host, the one that expires last.
+ * The web client sets messaging cookies on the host it lands on: a sign-in
+ * redirected to teams.cloud.microsoft leaves its `authtoken` there, next to
+ * older cookies on teams.microsoft.com.
+ */
+function teamsCookie(state: SessionState, name: string): string | null {
+  let best: SessionState['cookies'][number] | null = null;
+  for (const cookie of state.cookies ?? []) {
+    if (cookie.name !== name || !cookie.value || !isTeamsCookieDomain(cookie.domain)) continue;
+    if (!best || (cookie.expires ?? 0) > (best.expires ?? 0)) best = cookie;
+  }
+  return best?.value ?? null;
+}
+
 /**
  * Extracts authentication info needed for messaging API.
  * Unlike other APIs, messaging uses cookies rather than localStorage tokens.
@@ -340,13 +362,10 @@ export function extractMessageAuth(state?: SessionState): MessageAuthInfo | null
   const sessionState = state ?? readSessionState();
   if (!sessionState) return null;
 
-  const cookies = sessionState.cookies ?? [];
-  const teamsCookies = cookies.filter(c => c.domain?.includes('teams.microsoft.com'));
-
   // Extract the two required cookies
-  const skypeToken = teamsCookies.find(c => c.name === 'skypetoken_asm')?.value ?? null;
-  const rawAuthToken = teamsCookies.find(c => c.name === 'authtoken')?.value ?? null;
-  
+  const skypeToken = teamsCookie(sessionState, 'skypetoken_asm');
+  const rawAuthToken = teamsCookie(sessionState, 'authtoken');
+
   if (!skypeToken || !rawAuthToken) return null;
 
   // Decode authtoken (URL-encoded, may have 'Bearer=' prefix)
@@ -378,10 +397,7 @@ export function getMessageAuthStatus(): {
     return { hasToken: false };
   }
 
-  const cookies = sessionState.cookies ?? [];
-  const skypeToken = cookies.find(
-    c => c.domain?.includes('teams.microsoft.com') && c.name === 'skypetoken_asm'
-  )?.value;
+  const skypeToken = teamsCookie(sessionState, 'skypetoken_asm');
 
   if (!skypeToken) {
     return { hasToken: false };

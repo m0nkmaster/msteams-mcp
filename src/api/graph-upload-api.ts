@@ -207,7 +207,7 @@ function uploadUrlFailure(error: McpError, action: string): McpError {
   if (error.code === ErrorCode.AUTH_EXPIRED) {
     return createError(ErrorCode.API_ERROR, `${action}: the upload session was rejected or has expired (${error.message})`, { retryable: false });
   }
-  if (error.code === ErrorCode.AUTH_REQUIRED) {
+  if (error.code === ErrorCode.ACCESS_DENIED || error.code === ErrorCode.AUTH_REQUIRED) {
     return createError(ErrorCode.ACCESS_DENIED, `${action}: ${error.message}`, { retryable: false });
   }
   return { ...error, message: `${action}: ${error.message}` };

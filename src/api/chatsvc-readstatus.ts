@@ -5,10 +5,12 @@
  */
 
 import { httpRequest } from '../utils/http.js';
+import { VIRTUAL_CONVERSATION_PREFIX } from '../constants.js';
 import { CHATSVC_API, getSkypeAuthHeaders } from '../utils/api-config.js';
 import { type Result, ok } from '../types/result.js';
 import { requireMessageAuthWithConfig } from '../utils/auth-guards.js';
 import type { RawConsumptionHorizonsResponse } from '../types/api-responses.js';
+import { classifyChatType } from './chatsvc-conversations.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -247,6 +249,8 @@ export interface UnreadConversationsResult {
  * Uses the conversations list endpoint which returns each conversation's
  * consumptionhorizon inline, avoiding N+1 API calls. Compares the last
  * message timestamp against the read horizon to determine unread state.
+ * The list also has Teams' own streams (`48:notifications`, `48:mentions`,
+ * `48:notes`), which are not chats and are left out.
  */
 export async function getUnreadConversations(): Promise<Result<UnreadConversationsResult>> {
   const authResult = requireMessageAuthWithConfig();
@@ -276,6 +280,7 @@ export async function getUnreadConversations(): Promise<Result<UnreadConversatio
 
   for (const raw of convs) {
     const c = raw as Record<string, unknown>;
+    if ((c.id as string).startsWith(VIRTUAL_CONVERSATION_PREFIX)) continue;
     const props = (c.properties || {}) as Record<string, string>;
     const tp = (c.threadProperties || {}) as Record<string, string>;
     const lastMsg = c.lastMessage as Record<string, string> | undefined;
@@ -285,7 +290,7 @@ export async function getUnreadConversations(): Promise<Result<UnreadConversatio
     const lastMsgTime = parseInt(lastMsg.id, 10);
     if (isNaN(lastMsgTime)) continue;
     const fromMe = lastMsg.from?.includes(auth.userMri);
-    const isChannel = tp.threadType === 'channel' || (c.id as string).includes('@thread.tacv2');
+    const isChannel = classifyChatType(c.id as string, tp) === 'channel';
     const displayName = tp.topic || lastMsg.imdisplayname;
 
     const horizon = props.consumptionhorizon;

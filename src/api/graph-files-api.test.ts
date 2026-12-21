@@ -164,8 +164,11 @@ describe('downloadFile', () => {
   });
 
   it('reports a 403 as access denied, not an auth error', async () => {
-    mockHttp.mockResolvedValue(err(createError(ErrorCode.AUTH_REQUIRED, 'HTTP 403')));
-    expect(await downloadFile(FILE_URL, join(dir, 'x'))).toMatchObject({ ok: false, error: { code: ErrorCode.ACCESS_DENIED } });
+    mockHttp.mockResolvedValue(err(createError(ErrorCode.ACCESS_DENIED, 'HTTP 403')));
+    expect(await downloadFile(FILE_URL, join(dir, 'x'))).toMatchObject({
+      ok: false,
+      error: { code: ErrorCode.ACCESS_DENIED, message: "You don't have access to this file: HTTP 403" },
+    });
   });
 
   it('passes through an unavailable Graph token unchanged', async () => {

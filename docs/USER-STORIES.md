@@ -271,15 +271,16 @@ This document defines user stories and personas to guide development of the Team
 
 **Flow:**
 1. Find person
-2. Get their presence/availability status
+2. Get their free/busy times and automatic reply
 
 **Required Tools:**
 | Tool | Status |
 |------|--------|
 | `teams_search_people` | ✅ Implemented |
+| `teams_get_availability` | ✅ Implemented |
 | `teams_get_presence` | ❌ Needed (WebSocket-based) |
 
-**Gap:** People search works, but presence/availability is real-time via WebSocket, not HTTP API.
+**Gap:** The calendar says if she is in a meeting or away. Presence (online, in a call) is real-time via WebSocket, not HTTP API.
 
 ---
 
@@ -956,6 +957,7 @@ The following tools are implemented:
 
 **Profile & Status:**
 - `teams_get_me` - Current user profile
+- `teams_get_availability` - Free/busy times, working hours and automatic replies
 - `teams_get_activity` - Activity feed
 - `teams_status` - Auth status check
 - `teams_login` - Manual login

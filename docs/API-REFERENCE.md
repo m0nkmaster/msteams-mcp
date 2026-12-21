@@ -207,7 +207,7 @@ API URLs include regional identifiers based on the user's tenant location:
       },
       "from": 0,
       "size": 25,
-      "topResultsCount": 5
+      "topResultsCount": 0
     }
   ],
   "QueryAlterationOptions": {
@@ -261,7 +261,9 @@ API URLs include regional identifiers based on the user's tenant location:
 **Pagination:**
 - `from`: Starting offset (0, 25, 50, ...)
 - `size`: Page size (default 25, max ~50)
-- Response includes `Total` count
+- `Total` is an estimate and is often too high. `MoreResultsAvailable` on the result set says whether another page exists. On the last page `teams_search` reports the exact count.
+- With `topResultsCount` above 0, the top results come first and shift the pages after them, so some messages come twice and others never come. `teams_search` sends 0.
+- Now and then a later page comes back empty with `MoreResultsAvailable: false`, and the same request returns the items a moment later. `teams_search` asks again once.
 
 **Search Operators:**
 
@@ -273,7 +275,10 @@ API URLs include regional identifiers based on the user's tenant location:
 | `subject:` | `subject:budget` | In message subject |
 | `"Name"` | `"Smith, John"` | Find @mentions (name in quotes) |
 | `hasattachment:true` | - | Messages with files |
+| `is:Channels`, `is:Chats`, `is:Meetings`, `is:Messages` | `is:Channels budget` | By kind of conversation (see below) |
 | `NOT` | `NOT from:user@co.com` | Exclude results |
+
+**Kind of conversation:** Substrate does not know the `is:` operators. A query with any `is:` term returns 0 results. `teams_search` rewrites them into the property that the Teams client filters on, `Extension_SkypeSpaces_ConversationPost_Extension_ThreadType_String`, with the values `topic` and `space` (channels), `chat` and `meeting`. For example, `is:Channels` becomes `(Extension_SkypeSpaces_ConversationPost_Extension_ThreadType_String:(topic OR space))`.
 
 **Finding @mentions:**
 ```
@@ -412,6 +417,8 @@ Uses the same Substrate v2 query endpoint as Teams message search, but with `con
 | `NOT` | `NOT from:user@co.com` | Exclude results |
 
 **Pagination:** `from` and `size`, as in Teams message search. `Total` is an estimate and is often too high; `MoreResultsAvailable` on the result set says whether another page exists. On the last page `teams_search_email` reports the exact count (`from` plus the items on that page). Its `nextFrom` is `from` plus every item Substrate returned, including filtered calendar responses, so the next page neither skips nor repeats emails. `size` is capped at `maxResults`, so no fetched item goes unshown.
+
+**Meeting mails:** `teams_search_email` leaves out answers to invites (subjects that start with `Accepted:`, `Declined:` or `Tentative:`) and reports how many in `calendarResponsesFiltered`. Cancellations (`Canceled:` or `Cancelled:`) stay in the results with `emailType: "calendar-cancellation"`.
 
 **Top results:** with `topResultsCount` above 0, the first page starts with up to that many top results and then repeats them in the date-sorted list, so the same email appears twice. Email search sends `topResultsCount: 0`.
 
@@ -800,6 +807,18 @@ Drafts use a slightly different endpoint:
 
 **Special Conversation IDs:** See [Virtual Conversations](#virtual-conversations) for the full list (`48:notes`, `48:saved`, `48:threads`, etc.)
 
+**Quote-reply** (Reply on a message in a chat, `quoteMessageId` in `teams_send_message`): the content starts with a quote of the other message, and `properties.qtdMsgs` lists it (JSON string, up to 5 entries in the Teams client):
+```json
+{
+  "content": "<blockquote itemscope itemtype=\"http://schema.skype.com/Reply\" itemid=\"1769189921704\"><strong itemprop=\"mri\" itemid=\"8:orgid:{userId}\">Smith, John</strong><span itemprop=\"time\" itemid=\"1769189921704\"></span><p itemprop=\"preview\">Message content</p></blockquote><p>Reply text</p>",
+  "messagetype": "RichText/Html",
+  "properties": {
+    "qtdMsgs": "[{\"messageId\":1769189921704,\"sender\":\"8:orgid:{userId}\",\"time\":1769189921704}]"
+  }
+}
+```
+The preview is the quoted text on one line, without its own quote, cut at 200 characters with "…". Quote-replies sent by the Teams client come back with a `validationResult` (`"Valid"`) in each `qtdMsgs` entry and `hasValidMsgReferences: true`; in `48:notes`, chatsvc keeps `qtdMsgs` as sent.
+
 ---
 
 ### Get Messages
@@ -830,6 +849,8 @@ Drafts use a slightly different endpoint:
 ```
 
 A page holds at most 200 messages. `_metadata.backwardLink` points at the next-older page, so following it walks a conversation back to its start (verified on a busy channel: three contiguous pages back to five weeks ago). `teams_get_thread` returns its query parameters as `olderCursor` and replays them against its own messages URL, so the authenticated request never leaves the configured host.
+
+**History limit:** someone added to a chat may not see the messages from before. The page then ends at the time they were added, with no error. `GET /v1/threads/{threadId}?view=msnp24Equivalent` says so in `shareHistoryTime` of your entry in `members`: ms since the epoch, or `0` when the whole history is shared. It can also be absent, which says nothing. `teams_get_thread` reads it when it finds no messages, to explain the empty result in `note`.
 
 ---
 
@@ -867,6 +888,8 @@ Fetches a single message by ID with full content. No age/retention limit observe
 - Resolving truncated search result snippets to full content
 - Fetching full content for saved message stubs (from `48:saved`)
 - Getting a specific message when you have conversationId + messageId
+
+**Cards:** apps put Adaptive Cards in `properties.cards`, a JSON string with one entry per card (`contentType: "application/vnd.microsoft.card.adaptive"`, `content`, and `name` or `appName`). For a Microsoft Forms invitation, `content` is only a placeholder (`<span itemtype="http://schema.skype.com/InputExtension">`), so the title, the text and the link are only in the card. Link previews (Jira, Confluence, GitHub) also come as cards, and an entry with `sourceType: "APP_INSTALL_TO_CONVERSATION"` only asks to add the app to see the preview. `teams_get_message` and `teams_get_thread` return each card as `cards: [{ app?, title?, text?, links? }]`, with the text of its text blocks and facts and the URLs of its `Action.OpenUrl` actions.
 
 
 ---
@@ -1019,23 +1042,41 @@ This is a soft delete. Channel owners/moderators can delete others' messages.
   },
   "teams": [
     {
-      "threadId": "19:teamId@thread.tacv2",
+      "id": "19:teamId@thread.tacv2",
       "displayName": "Team Name",
       "description": "Team description",
       "isFavorite": false,
+      "teamSiteInformation": {
+        "groupId": "team-group-guid"
+      },
       "channels": [
         {
-          "id": "19:channelId@thread.tacv2",
+          "id": "19:teamId@thread.tacv2",
           "displayName": "General",
           "description": "Channel description",
+          "channelType": 0,
+          "isGeneral": true,
           "isFavorite": true,
-          "membershipType": "standard"
+          "groupId": "team-group-guid"
+        },
+        {
+          "id": "19:channelId@thread.tacv2",
+          "displayName": "Design",
+          "channelType": 0,
+          "isGeneral": false,
+          "isFavorite": false
         }
       ]
     }
   ]
 }
 ```
+
+**Notes:**
+- The team `id` is the General channel's conversation ID.
+- The team's group ID (used by the tags API) is in `teamSiteInformation.groupId`. Of the channels, only General carries it as `groupId`.
+- `channelType`: 0 = Standard, 1 = Private, 2 = Shared.
+- Used by `teams_list_teams` and, filtered by name, by `teams_find_channel`.
 
 ---
 
@@ -1072,7 +1113,9 @@ This is a soft delete. Channel owners/moderators can delete others' messages.
 | Private Channel | `space` | `TeamsPrivateChannel` | `topicThreadTopic` |
 | Meeting Chat | `meeting` | `Meeting` | `topic` |
 | Group Chat | `chat` | `Chat` | `topic` or members |
-| 1:1 Chat | `chat` | `OneOnOne` | Other participant |
+| 1:1 Chat | `chat` | `OneToOneChat` | Other participant |
+
+Channels and group chats created long ago have `@thread.skype` IDs, so the ID alone cannot tell them apart. `teams_list_chats` and `teams_get_unread` use `threadType`, and the ID (`@thread.tacv2`, `@thread.v2`, `meeting_`, `@unq.gbl.spaces`) only when it is missing.
 
 ---
 
@@ -1626,6 +1669,40 @@ GET /api/mt/part/{region}/v2.0/me/calendars/default/calendarView
 
 ---
 
+### Free/Busy and Automatic Replies (Microsoft Graph)
+
+`teams_get_availability` makes these two calls at the same time, with the same on-demand Graph token as file downloads. Both are `POST` but only read.
+
+```
+POST https://graph.microsoft.com/v1.0/me/calendar/getSchedule
+```
+```json
+{
+  "schedules": ["ana@contoso.com"],
+  "startTime": { "dateTime": "2026-12-21T14:00:00", "timeZone": "UTC" },
+  "endTime": { "dateTime": "2026-12-21T15:00:00", "timeZone": "UTC" },
+  "availabilityViewInterval": 5
+}
+```
+
+Each item of `value` has `scheduleId` (the address as sent), `availabilityView`, `scheduleItems` and `workingHours` (with the person's own time zone), or an `error`.
+
+- `availabilityView` has one digit per interval: `0` free, `1` tentative, `2` busy, `3` out of office, `4` working elsewhere, `5` no data (not in the Graph docs). When events overlap, out of office wins, then busy, then tentative.
+- `scheduleItems` is empty and `workingHours` is missing for people who share only merged free/busy, even when the view says that they are out of office. This is why the tool reads the view.
+- The range can be up to 62 days (`ErrorTimeIntervalTooBig`), and the interval from 5 to 1440 minutes.
+- An address outside the organisation returns `5016` (`Proxy web request failed.`), and text that is not an address returns `5035`. The other people in the request still work.
+
+```
+POST https://graph.microsoft.com/v1.0/me/getMailTips
+```
+```json
+{ "EmailAddresses": ["ana@contoso.com"], "MailTipsOptions": "automaticReplies" }
+```
+
+`automaticReplies` is `{}` when no automatic reply is on. Otherwise `message` has the text, which can be HTML.
+
+---
+
 ### Schedule / Availability
 
 **Endpoint:** `POST https://nam.loki.delve.office.com/api/v1/schedule?smtp={email}&personaType=User`
@@ -1661,6 +1738,26 @@ GET /api/mt/part/{region}/v2.0/me/calendars/default/calendarView
   "emailAddress": "USER@COMPANY.COM"
 }
 ```
+
+---
+
+### Answer a Meeting Invite (Graph)
+
+**Endpoint:** `POST https://graph.microsoft.com/v1.0/me/events/{eventId}/{accept|tentativelyAccept|decline}`
+
+**Auth:** Bearer (Graph token, `Calendars.ReadWrite`)
+
+**Request:**
+```json
+{ "comment": "Optional note to the organizer", "sendResponse": true }
+```
+
+**Response:** `202 Accepted` with an empty body.
+
+**Notes:**
+- The `objectId` from the calendar view above (the `id` in `teams_get_meetings`) is the Graph event `id`, so no lookup is needed.
+- For a recurring meeting that id is one occurrence. To answer the whole series, read `GET /me/events/{eventId}?$select=seriesMasterId` and answer the series master.
+- `sendResponse: false` updates your own calendar without telling the organizer.
 
 ---
 
@@ -1843,7 +1940,8 @@ The `TranscriptJson` field is a JSON string containing the full transcript:
       "FileData": {
         "FileName": "Meeting Recording.mp4",
         "FileExtension": "mp4",
-        "WebUrl": "https://sharepoint.com/..."
+        "FileUrl": "https://contoso-my.sharepoint.com/personal/john_contoso_com/Documents/Microsoft Teams Chat Files/Meeting Recording.mp4",
+        "WebUrl": "https://contoso-my.sharepoint.com/:v:/g/personal/john_contoso_com/EaBc..."
       },
       "SharedByDisplayName": "Smith, John",
       "SharedBySmtp": "john.smith@company.com"
@@ -1859,13 +1957,16 @@ The `TranscriptJson` field is a JSON string containing the full transcript:
 }
 ```
 
+For a file uploaded in a chat, `FileUrl` is the file path and `WebUrl` is the sharing link (the same as `fileInfo.shareUrl` in the message's `properties.files`). `teams_get_shared_files` returns them as `webUrl` and `shareUrl`.
+
 ### Downloading a File (Microsoft Graph)
 
 One flow serves both shared files and assignment attachments, as the Assignments web client does. The Graph token is only ever sent to `graph.microsoft.com`.
 
 1. **Resolve to a drive item.**
    - A Graph drive-item URL (`https://graph.microsoft.com/v1.0/drives/{driveId}/items/{itemId}`, an assignment `fileUrl`) is used as-is.
-   - A SharePoint/OneDrive web URL (a shared file's `webUrl`) goes through the shares API: `https://graph.microsoft.com/v1.0/shares/u!{base64url(webUrl)}/driveItem`. Verified live for OneDrive chat uploads (`-my.sharepoint.com/personal/…`), team-site file paths (`/sites/…`), and `/_layouts/15/Doc.aspx` viewer links.
+   - A SharePoint/OneDrive web URL (a shared file's `webUrl`) goes through the shares API: `https://graph.microsoft.com/v1.0/shares/u!{base64url(webUrl)}/driveItem`. Verified live for OneDrive chat uploads (`-my.sharepoint.com/personal/…`), team-site file paths (`/sites/…`), `/_layouts/15/Doc.aspx` viewer links, and sharing links (`/:v:/g/personal/…`).
+   - Send `Prefer: redeemSharingLink` with it, as the Teams client does when it opens or previews a chat file. For a sharing link this is the same as opening it in the browser. A recipient of a chat file may only have access through the sharing link until then: the file path can fail with `403 sharesAccessDenied` while the sharing link works.
 2. **Get the download link.**
    ```
    GET {driveItemUrl}?$select=name,size,file,currentUserRole,content.downloadUrl
@@ -1910,7 +2011,7 @@ Accept: application/json
 
 The Teams web client (`5e3ce6c0-…`) can mint the token directly with the normal refresh-token grant, scope `8f348934-64be-4bb2-bc16-c54c96789f43/.default offline_access`. Because most tenants don't have Assignments, the server treats it as optional:
 
-- The token is requested only when an Assignments tool runs, with a single HTTP exchange. It never launches a browser or refreshes the core Teams tokens.
+- The token is requested only when an Assignments tool runs, with a single HTTP exchange. Its own failures never launch a browser or refresh the core Teams tokens. Only an expired refresh token (`AADSTS700084`, `700082`, `70043`), which the core tokens share, renews the core session first and then tries once more.
 - Assignments auth failures never surface as `AUTH_REQUIRED`/`AUTH_EXPIRED`, so they can't trigger the server's auto-login or disturb the main Teams session.
 - These Azure AD errors are treated as a definitive refusal (`ACCESS_DENIED`) and remembered for 30 minutes, or until `teams_login`: `AADSTS50105` (user not assigned), `53003` (Conditional Access block), `65001`/`65004` (consent), `90094` (admin consent required), `500011` (resource not in tenant), `650057` (invalid resource), `700016` (app not found).
 - A 401 from the API discards the token and returns a retryable error; the next call requests a fresh one.
