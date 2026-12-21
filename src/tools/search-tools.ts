@@ -7,6 +7,7 @@ import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import type { RegisteredTool, ToolResult } from './index.js';
 import { handleApiResult } from './index.js';
 import { searchMessages, searchEmails, searchChannels } from '../api/substrate-api.js';
+import { getMyTeamsAndChannels } from '../api/csa-api.js';
 import { getEmail } from '../api/graph-mail-api.js';
 import { getThreadMessages, getConsumptionHorizon, markAsRead } from '../api/chatsvc-api.js';
 import { parseTeamsMessageUrl } from '../utils/parsers.js';
@@ -155,6 +156,15 @@ const findChannelToolDefinition: Tool = {
       },
     },
     required: ['query'],
+  },
+};
+
+const listTeamsToolDefinition: Tool = {
+  name: 'teams_list_teams',
+  description: 'List the teams you are a member of, with all their channels. Unlike teams_find_channel, it needs no search term. Each team has teamName, teamId (the team group ID, for teams_get_tags) and description. Each channel has channelId (use with teams_get_thread), channelName, channelType (Standard, Private or Shared) and description.',
+  inputSchema: {
+    type: 'object',
+    properties: {},
   },
 };
 
@@ -395,6 +405,25 @@ async function handleFindChannel(
   }));
 }
 
+async function handleListTeams(): Promise<ToolResult> {
+  const result = await getMyTeamsAndChannels();
+
+  return handleApiResult(result, ({ teams }) => ({
+    count: teams.length,
+    teams: teams.map(team => ({
+      teamName: team.teamName,
+      teamId: team.teamId,
+      description: team.description,
+      channels: team.channels.map(({ channelId, channelName, channelType, description }) => ({
+        channelId,
+        channelName,
+        channelType,
+        description,
+      })),
+    })),
+  }));
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Exports
 // ─────────────────────────────────────────────────────────────────────────────
@@ -417,6 +446,12 @@ export const findChannelTool: RegisteredTool<typeof FindChannelInputSchema> = {
   handler: handleFindChannel,
 };
 
+export const listTeamsTool: RegisteredTool<z.ZodObject<Record<string, never>>> = {
+  definition: listTeamsToolDefinition,
+  schema: z.object({}),
+  handler: handleListTeams,
+};
+
 export const searchEmailTool: RegisteredTool<typeof SearchEmailInputSchema> = {
   definition: searchEmailToolDefinition,
   schema: SearchEmailInputSchema,
@@ -430,4 +465,4 @@ export const getEmailTool: RegisteredTool<typeof GetEmailInputSchema> = {
 };
 
 /** All search-related tools. */
-export const searchTools = [searchTool, getThreadTool, findChannelTool, searchEmailTool, getEmailTool];
+export const searchTools = [searchTool, getThreadTool, findChannelTool, listTeamsTool, searchEmailTool, getEmailTool];
