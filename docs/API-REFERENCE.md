@@ -1564,6 +1564,32 @@ Use `syncState` from response for efficient incremental polling.
 
 ## Calendar & Scheduling
 
+### Meeting Details and Changes (Microsoft Graph)
+
+The calendar view below has no attendees (`$select=attendees` returns 400). Graph has them, and the `objectId` of the calendar view is the Graph event `id`. Both calls use the same on-demand Graph token as file downloads.
+
+**One event** (`teams_get_meeting`):
+
+```
+GET https://graph.microsoft.com/v1.0/me/events/{eventId}?$select=subject,start,end,attendees,recurrence,seriesMasterId,body,...
+Prefer: outlook.body-content-type="text"
+```
+
+**Changes since a date** (`teams_get_calendar_changes`):
+
+```
+GET https://graph.microsoft.com/v1.0/me/events?$filter=lastModifiedDateTime ge 2026-12-18T09:00:00.000Z&$orderby=lastModifiedDateTime desc&$top=50
+```
+
+- `/me/events` returns single events and series masters, not occurrences. When one occurrence changes, the `lastModifiedDateTime` of its series changes too, so the series is in the result.
+- The same `$filter` on `/me/calendarView` returns nothing, with status 200.
+- Deleted events are not returned.
+- `attendees[].status` comes from your copy of the event and can miss answers. In a check of 58 meetings, 9 had `none` for the signed-in user, who had accepted. `responseStatus` was right in all of them.
+- `recurrence.pattern` always has all fields. The ones that its `type` does not use are `0`, `[]` or `first`. With `range.type` `noEnd`, `endDate` is `0001-01-01`.
+- Times are in UTC. An all-day event comes as `00:00:00` UTC of its date, so use only the date.
+
+---
+
 ### Get Meetings (Calendar View)
 
 **Endpoint:** `GET https://teams.microsoft.com/api/mt/part/{region}-{partition}/v2.1/me/calendars/calendarView`

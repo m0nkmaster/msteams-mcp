@@ -76,6 +76,12 @@ This is a test script for verifying all MCP tools work correctly before release.
 | `teams_get_transcript` | Get meeting transcript (requires threadId from teams_get_meetings) |
 | `teams_respond_to_meeting` | Accept, tentatively accept or decline an invite (id from teams_get_meetings) |
 
+### Calendar Details
+| Tool | Purpose |
+|------|---------|
+| `teams_get_meeting` | Get one meeting with its attendees, their answers and the description (id from teams_get_meetings) |
+| `teams_get_calendar_changes` | Get the events created or changed since a date |
+
 ### Favourites
 | Tool | Purpose |
 |------|---------|

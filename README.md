@@ -230,6 +230,12 @@ See [CLI Usage](#cli-usage) for commands, or run `msteams` for the command list.
 
 `teams_get_meetings` returns: subject, times, organiser, join URL, `threadId` for meeting chat. Use `threadId` with `teams_get_thread` to read meeting chat, or with `teams_get_transcript` to get the full transcript with speakers and timestamps. Its `id` is the Graph event id, which `teams_respond_to_meeting` uses to answer the invite through Microsoft Graph.
 
+| Tool                         | Description                                                                          |
+| ---------------------------- | ------------------------------------------------------------------------------------ |
+| `teams_get_meeting`          | One meeting in detail: attendees and their answers, description, recurrence          |
+| `teams_get_calendar_changes` | Events created or changed since a date, at any time in the calendar                  |
+
+
 ### Files
 
 
