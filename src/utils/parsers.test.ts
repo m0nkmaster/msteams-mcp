@@ -40,6 +40,9 @@ import {
   parseReactions,
   sanitizeLinkUrl,
   parseTeamsMessageUrl,
+  parseSystemMessage,
+  systemEventMris,
+  describeSystemEvent,
 } from './parsers.js';
 import {
   searchResultItem,
@@ -1794,5 +1797,67 @@ describe('parseTeamsMessageUrl', () => {
 
   it('returns null when the channel id segment is empty', () => {
     expect(parseTeamsMessageUrl('https://teams.microsoft.com/l/message//170')).toBeNull();
+  });
+});
+
+describe('system messages', () => {
+  const ANA = '8:orgid:ana';
+  const BRUNO = '8:orgid:bruno';
+  const CARLA = '8:orgid:carla';
+  const NAMES = new Map([[ANA, 'Ana'], [BRUNO, 'Bruno'], [CARLA, 'Carla']]);
+  const NONE = new Map<string, string>();
+
+  const memberEvent = (tag: string, initiator: string, targets: string[]) =>
+    `<${tag}><eventtime>1700000000000</eventtime><initiator>${initiator}</initiator><rosterVersion>1700000000001</rosterVersion>` +
+    targets.map(t => `<target>${t}</target><detailedtargetinfo><id>${t}</id></detailedtargetinfo>`).join('') +
+    `</${tag}>`;
+  const part = (identity: string, name: string, seconds: number) =>
+    `<part identity="${identity}"><name>${identity}</name><displayName>${name}</displayName><duration>${seconds}</duration></part>`;
+  const call = (eventType: string, parts: string[]) =>
+    `${eventType === 'callEnded' ? '<ended/>' : ''}<partlist alt="" count="${parts.length}">${parts.join('')}</partlist>` +
+    `<callEventType>${eventType}</callEventType><callId>abc</callId>`;
+
+  interface Case {
+    name: string;
+    type: string;
+    content: string;
+    properties?: Record<string, unknown>;
+    names: Map<string, string>;
+    expected: string;
+  }
+
+  it.each<Case>([
+    { name: 'members added', type: 'ThreadActivity/AddMember', content: memberEvent('addmember', ANA, [BRUNO, CARLA]), names: NAMES, expected: 'Ana added Bruno, Carla' },
+    { name: 'members added, no names known', type: 'ThreadActivity/AddMember', content: memberEvent('addmember', ANA, [BRUNO, CARLA]), names: NONE, expected: 'Added 2 members' },
+    { name: 'members added, one name missing', type: 'ThreadActivity/AddMember', content: memberEvent('addmember', ANA, [BRUNO, '8:orgid:zzz']), names: NAMES, expected: 'Ana added Bruno and 1 other' },
+    { name: 'member who added themselves', type: 'ThreadActivity/AddMember', content: memberEvent('addmember', ANA, [ANA]), names: NAMES, expected: 'Ana joined' },
+    { name: 'member removed', type: 'ThreadActivity/DeleteMember', content: memberEvent('deletemember', ANA, [BRUNO]), names: NAMES, expected: 'Ana removed Bruno' },
+    { name: 'member who left', type: 'ThreadActivity/DeleteMember', content: memberEvent('deletemember', BRUNO, [BRUNO]), names: NAMES, expected: 'Bruno left' },
+    { name: 'member whose account was deleted', type: 'ThreadActivity/DeleteMember', content: memberEvent('deletemember', BRUNO, [BRUNO]), properties: { eventReason: 'DeleteUser' }, names: NONE, expected: 'Removed 1 member (account deleted)' },
+    { name: 'MRIs in another letter case', type: 'ThreadActivity/DeleteMember', content: memberEvent('deletemember', '8:orgid:ANA', ['8:orgid:BRUNO']), names: NAMES, expected: 'Ana removed Bruno' },
+    { name: 'members joined (JSON)', type: 'ThreadActivity/MemberJoined', content: JSON.stringify({ eventtime: 1, initiator: ANA, members: [{ id: ANA, friendlyname: '' }, { id: BRUNO, friendlyname: '' }] }), names: NAMES, expected: 'Ana, Bruno joined' },
+    { name: 'topic changed', type: 'ThreadActivity/TopicUpdate', content: '<topicupdate><eventtime>1</eventtime><initiator>8:orgid:ana</initiator><value>Q&amp;A</value></topicupdate>', names: NAMES, expected: 'Ana changed the topic to "Q&A"' },
+    { name: 'topic changed, no names known', type: 'ThreadActivity/TopicUpdate', content: '<topicupdate><eventtime>1</eventtime><initiator>8:orgid:ana</initiator><value>Plans</value></topicupdate>', names: NONE, expected: 'Topic changed to "Plans"' },
+    { name: 'call started', type: 'Event/Call', content: call('callStarted', []), names: NONE, expected: 'Call started' },
+    { name: 'call ended, without bots and with an unnamed participant', type: 'Event/Call', content: call('callEnded', [part('28:bot', '', 2664), part(ANA, 'Ana', 2664), part(BRUNO, 'Bruno', 1200), part('8:orgid:zzz', '', 30)]), names: NONE, expected: 'Call ended after 44m 24s. Participants: Ana, Bruno and 1 other' },
+    { name: 'call ended after more than an hour', type: 'Event/Call', content: call('callEnded', [part(ANA, 'Ana', 4151)]), names: NONE, expected: 'Call ended after 1h 9m. Participants: Ana' },
+    { name: 'call ended with no participant list', type: 'Event/Call', content: call('callEnded', []), names: NONE, expected: 'Call ended' },
+    { name: 'unknown event type', type: 'ThreadActivity/MeetingPolicyUpdated', content: '<meetingpolicyupdated><value>ChatEnabled</value></meetingpolicyupdated>', names: NAMES, expected: 'System event: MeetingPolicyUpdated' },
+  ])('describes $name', ({ type, content, properties, names, expected }) => {
+    const event = parseSystemMessage(type, content, properties);
+    expect(event).toBeDefined();
+    expect(describeSystemEvent(event!, names)).toBe(expected);
+  });
+
+  it('leaves messages people wrote alone', () => {
+    expect(parseSystemMessage('RichText/Html', '<p>hi</p>')).toBeUndefined();
+    expect(parseSystemMessage('Text', 'hi')).toBeUndefined();
+    expect(parseSystemMessage(undefined, '')).toBeUndefined();
+  });
+
+  it('lists the MRIs that need names', () => {
+    const added = parseSystemMessage('ThreadActivity/AddMember', memberEvent('addmember', ANA, [BRUNO, ANA]))!;
+    expect(systemEventMris(added)).toEqual([ANA, BRUNO]);
+    expect(systemEventMris(parseSystemMessage('Event/Call', call('callEnded', [part(ANA, 'Ana', 10)]))!)).toEqual([]);
   });
 });
