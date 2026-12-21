@@ -1135,6 +1135,7 @@ async function handleGetMessage(
       sender: msg.sender,
       timestamp: msg.timestamp,
       when: msg.when,
+      quotedMessage: msg.quotedMessage,
       conversationId: msg.conversationId,
       isFromMe: msg.isFromMe,
       messageLink: msg.messageLink,

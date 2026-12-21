@@ -213,6 +213,22 @@ describe('parseNewMessage', () => {
     expect(parseNewMessage({ id: '1', content: 'x' }, context)).toBeNull();
   });
 
+  it('leaves the quote out of the snippet of a quote-reply and returns its message id', () => {
+    const item = parseNewMessage(
+      {
+        id: '1760000000123',
+        messagetype: 'RichText/Html',
+        content: '<blockquote itemscope itemtype="http://schema.skype.com/Reply" itemid="1760000000001">'
+          + '<strong itemprop="mri" itemid="8:orgid:bob">Bob</strong><span itemprop="time" itemid="1760000000001"></span>'
+          + '<p itemprop="preview">Can you review the PR?</p></blockquote><p>Done, merged it</p>',
+        from: '8:orgid:alice',
+      },
+      context
+    );
+
+    expect(item).toMatchObject({ snippet: 'Done, merged it', quotedMessageId: '1760000000001' });
+  });
+
   it('caps the snippet at 200 characters including the ellipsis', () => {
     const item = parseNewMessage(
       { id: '1760000000123', messagetype: 'Text', content: 'a'.repeat(500), from: '8:orgid:alice' },
