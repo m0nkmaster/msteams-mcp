@@ -73,11 +73,25 @@ export interface TokenCache {
 function writeSecure(filePath: string, data: unknown): void {
   const json = JSON.stringify(data, null, 2);
   const encrypted = encrypt(json);
-  
-  fs.writeFileSync(filePath, JSON.stringify(encrypted, null, 2), { 
-    mode: SECURE_FILE_MODE,
-    encoding: 'utf8',
-  });
+
+  // Write a temporary file, then rename it over the old one. Another process
+  // reading at the same time gets the old file or the new one, never a partial
+  // file that it would take for a missing session.
+  const tempPath = `${filePath}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tempPath, JSON.stringify(encrypted, null, 2), {
+      mode: SECURE_FILE_MODE,
+      encoding: 'utf8',
+    });
+    fs.renameSync(tempPath, filePath);
+  } catch (error) {
+    try {
+      fs.unlinkSync(tempPath);
+    } catch {
+      // Not created: report the original error.
+    }
+    throw error;
+  }
 }
 
 /**

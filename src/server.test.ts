@@ -16,6 +16,7 @@ vi.mock('./auth/session-store.js', async importOriginal => ({
     }] }],
   }),
 }));
+vi.mock('./auth/session-lock.js', () => ({ withSessionLock: <T>(task: () => Promise<T>) => task() }));
 vi.mock('./browser/context.js', () => ({
   createBrowserContext: async () => { throw new Error('Browser unavailable'); },
 }));

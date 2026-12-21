@@ -37,6 +37,7 @@ src/
 ├── auth/                 # Authentication and credential management
 │   ├── crypto.ts         # AES-256-GCM encryption for credentials at rest
 │   ├── session-store.ts  # Secure session state storage with encryption
+│   ├── session-lock.ts   # Lock between processes that share the session
 │   ├── token-extractor.ts # Extract tokens from Playwright session state
 │   ├── token-refresh.ts  # Token refresh orchestrator (HTTP-first, browser fallback)
 │   └── token-refresh-http.ts # Browserless token refresh via direct OAuth2 calls
@@ -128,7 +129,7 @@ A saved session holds only the tokens the browser itself had acquired, and Teams
 
 Microsoft redirects Teams users to new hosts without warning (`teams.cloud.microsoft`, then `teams.chat.microsoft.com`), so every host check reads one list: `TEAMS_HOSTS` in `constants.ts`. A host missing from it makes login polling miss the Teams page on a session that is in fact signed in, and manual login then hangs with the window open until the 5-minute timeout. Headless login requires a live Substrate token. Interactive login also accepts a live Skype Spaces token and attempts the core credential top-up. New Teams renders none of the `data-tid` elements earlier versions exposed, so waiting on the DOM never completes.
 
-The server uses the system browser via Playwright's `launchPersistentContext()` (Edge on Windows, Chrome on macOS/Linux; ~180MB saved vs bundled Chromium). Only one process can use the profile at a time (Chromium lock); the token-refresh module serializes refreshes to prevent concurrent access and session-state overwrites. `TEAMS_BROWSER=firefox` switches to Playwright's own Firefox build (installed with `npx playwright install firefox`; a stock Firefox can't be driven) and a separate `browser-profile-firefox/` directory, since profile formats differ. Browser profile locking is handled by the browser. If the browser can't be launched, the error says how to install it.
+The server uses the system browser via Playwright's `launchPersistentContext()` (Edge on Windows, Chrome on macOS/Linux; ~180MB saved vs bundled Chromium). Only one process can use the profile at a time (Chromium lock); the token-refresh module serializes refreshes to prevent concurrent access and session-state overwrites. Several processes can share one session (an MCP server per client, plus CLI runs), so refreshes and session saves also hold a lock file, `session.lock` in the config directory (`auth/session-lock.ts`). A process that finds it held waits, then refreshes from the session the other one saved, instead of failing to open the profile or writing older state over the new session. A lock left by a process that has exited, or older than 3 minutes, is taken over. `TEAMS_BROWSER=firefox` switches to Playwright's own Firefox build (installed with `npx playwright install firefox`; a stock Firefox can't be driven) and a separate `browser-profile-firefox/` directory, since profile formats differ. Browser profile locking is handled by the browser. If the browser can't be launched, the error says how to install it.
 
 ### Token refresh
 
@@ -172,7 +173,7 @@ Two layers work together:
 
 MSAL.js v4+ encrypts its own localStorage cache (`{id, nonce, data}` envelopes; HKDF-SHA256 + AES-256-GCM keyed by the `msal.cache.encryption` session cookie). `auth/msal-cache-crypto.ts` decrypts those entries in Node when the session is saved, when login is being detected, and when an older session is read; entries it cannot decrypt are kept unchanged. Substrate scope matching is case-insensitive because v4 may store scopes lowercased.
 
-Session state and token cache files are encrypted at rest with AES-256-GCM using a key derived from machine-specific values (hostname + username), stored with 0o600 permissions.
+Session state and token cache files are encrypted at rest with AES-256-GCM using a key derived from machine-specific values (hostname + username), stored with 0o600 permissions. They are written to a temporary file and renamed into place, so another process reading at the same time never gets a partial file.
 
 ## MCP Tools
 
@@ -286,7 +287,7 @@ Session files live in a per-user config directory (consistent regardless of invo
 - **macOS/Linux**: `~/.teams-mcp-server/`
 - **Windows**: `%APPDATA%\teams-mcp-server\`
 
-Contents: `session-state.json` (encrypted session), `token-cache.json` (encrypted tokens), `browser-profile/` (persistent Chrome/Edge profile). Dev-only: `./debug-output/` (gitignored screenshots/HTML). Reference docs: `docs/API-REFERENCE.md`, `docs/SESSION-DATA-REFERENCE.md`.
+Contents: `session-state.json` (encrypted session), `token-cache.json` (encrypted tokens), `browser-profile/` (persistent Chrome/Edge profile), `session.lock` (only while a refresh or login save runs). Dev-only: `./debug-output/` (gitignored screenshots/HTML). Reference docs: `docs/API-REFERENCE.md`, `docs/SESSION-DATA-REFERENCE.md`.
 
 ### Message deep links
 
