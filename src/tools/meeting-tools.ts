@@ -57,7 +57,7 @@ const getMeetingsToolDefinition: Tool = {
       },
       limit: {
         type: 'number',
-        description: 'Maximum number of meetings to return (default: 50, max: 200)',
+        description: 'Maximum number of meetings to return (default: 50, max: 200). hasMore is true when the date range has more: raise the limit, or call again with startDate set to the startTime of the last meeting (that meeting comes again).',
       },
     },
     required: [],
@@ -79,6 +79,7 @@ async function handleGetMeetings(
 
   return handleApiResult(result, (value) => ({
     count: value.count,
+    hasMore: value.hasMore,
     meetings: value.meetings,
   }));
 }
