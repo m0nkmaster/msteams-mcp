@@ -126,8 +126,12 @@ export function classifyHttpError(status: number, message?: string): ErrorCode {
   switch (status) {
     case 401:
       return ErrorCode.AUTH_EXPIRED;
+    // The Teams, Substrate and Graph APIs answer a bad or expired token with
+    // 401. A 403 means the token is fine but the user may not do this (for
+    // example, read a chat they are not a member of), so logging in again
+    // cannot fix it.
     case 403:
-      return ErrorCode.AUTH_REQUIRED;
+      return ErrorCode.ACCESS_DENIED;
     case 404:
       return ErrorCode.NOT_FOUND;
     case 429:

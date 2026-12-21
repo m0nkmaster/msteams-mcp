@@ -204,7 +204,7 @@ export function graphAuthError(error: McpError, token: string, subject: string):
       'Microsoft Graph rejected its access token; it has been discarded, so a retry will request a new one.',
       { retryable: true });
   }
-  if (error.code === ErrorCode.AUTH_REQUIRED) {
+  if (error.code === ErrorCode.ACCESS_DENIED || error.code === ErrorCode.AUTH_REQUIRED) {
     return createError(ErrorCode.ACCESS_DENIED, `You don't have access to this ${subject}: ${error.message}`, { retryable: false });
   }
   return null;
