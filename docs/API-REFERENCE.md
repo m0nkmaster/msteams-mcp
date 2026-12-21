@@ -1258,12 +1258,24 @@ For **channel threaded replies**: `rootMessageId` = parent post ID ≠ `messageI
 
 **Request:**
 ```json
-{ "consumptionhorizon": "{timestamp1};{timestamp2};{messageId}" }
+{ "consumptionhorizon": "{lastReadMessageId};{timeOfReading};{clientMessageId}" }
 ```
+
+`teams_mark_read` sends the message ID in all three places. Teams itself sends a client ID (18 or 19 digits) as the third value, so only the first value can be compared with message IDs.
 
 ---
 
-### Get Read Position
+### Get Your Read Position
+
+**Endpoint:** `GET https://teams.microsoft.com/api/chatsvc/{region}/v1/users/ME/conversations/{conversationId}?view=msnp24Equivalent`
+
+**Auth:** Skype Token + Bearer
+
+`properties.consumptionhorizon` has your read position, in the format above. It works for 1:1, group and meeting chats and for channels. It is missing if you never opened the conversation.
+
+---
+
+### Get Read Positions of All Members
 
 **Endpoint:** `GET https://teams.microsoft.com/api/chatsvc/{region}/v1/threads/{threadId}/consumptionhorizons`
 
@@ -1277,6 +1289,8 @@ For **channel threaded replies**: `rootMessageId` = parent post ID ≠ `messageI
   "consumptionhorizons": []
 }
 ```
+
+Only 1:1 and group chats list their members here. The list is empty for meeting chats, and most channels return 403.
 
 ---
 

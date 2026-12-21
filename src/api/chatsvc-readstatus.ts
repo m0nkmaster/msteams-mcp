@@ -9,28 +9,16 @@ import { VIRTUAL_CONVERSATION_PREFIX } from '../constants.js';
 import { CHATSVC_API, getSkypeAuthHeaders } from '../utils/api-config.js';
 import { type Result, ok } from '../types/result.js';
 import { requireMessageAuthWithConfig } from '../utils/auth-guards.js';
-import type { RawConsumptionHorizonsResponse } from '../types/api-responses.js';
 import { classifyChatType } from './chatsvc-conversations.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Consumption horizon information for a conversation. */
+/** How far the signed-in user has read a conversation. */
 export interface ConsumptionHorizonInfo {
-  /** The conversation/thread ID. */
-  conversationId: string;
-  /** The version timestamp of the consumption horizon. */
-  version?: string;
-  /** The last read message ID (timestamp). */
+  /** ID of the last message read. Missing if the conversation was never opened. */
   lastReadMessageId?: string;
-  /** The last read timestamp. */
-  lastReadTimestamp?: number;
-  /** Raw consumption horizons array from API. */
-  consumptionHorizons: Array<{
-    id: string;
-    consumptionHorizon: string;
-  }>;
 }
 
 /** Result of marking a conversation as read. */
@@ -44,8 +32,10 @@ export interface MarkAsReadResult {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Gets the consumption horizon (read receipts) for a conversation.
- * The consumption horizon indicates where each user has read up to.
+ * Gets how far the signed-in user has read a conversation.
+ *
+ * Read from the conversation itself: the thread's `/consumptionhorizons` leaves
+ * the user out in meeting chats and returns 403 for most channels.
  */
 export async function getConsumptionHorizon(
   conversationId: string
@@ -55,10 +45,9 @@ export async function getConsumptionHorizon(
     return authResult;
   }
   const { auth, region, baseUrl } = authResult.value;
-  const url = CHATSVC_API.consumptionHorizons(region, conversationId, baseUrl);
 
-  const response = await httpRequest<RawConsumptionHorizonsResponse>(
-    url,
+  const response = await httpRequest<{ properties?: { consumptionhorizon?: string } }>(
+    `${CHATSVC_API.conversation(region, conversationId, baseUrl)}?view=msnp24Equivalent`,
     {
       method: 'GET',
       headers: getSkypeAuthHeaders(auth.skypeToken, auth.authToken, baseUrl),
@@ -69,35 +58,10 @@ export async function getConsumptionHorizon(
     return response;
   }
 
-  const data = response.value.data;
-  const horizons = data.consumptionhorizons || [];
-
-  // Find the current user's consumption horizon
-  let lastReadMessageId: string | undefined;
-  let lastReadTimestamp: number | undefined;
-
-  for (const h of horizons) {
-    if (h.id === auth.userMri || h.id.includes(auth.userMri)) {
-      // Consumption horizon format: "{timestamp};{timestamp};{messageId}"
-      const parts = h.consumptionhorizon.split(';');
-      if (parts.length >= 3) {
-        lastReadMessageId = parts[2];
-        lastReadTimestamp = parseInt(parts[0], 10);
-      }
-      break;
-    }
-  }
-
-  return ok({
-    conversationId,
-    version: data.version,
-    lastReadMessageId,
-    lastReadTimestamp,
-    consumptionHorizons: horizons.map(h => ({
-      id: h.id,
-      consumptionHorizon: h.consumptionhorizon,
-    })),
-  });
+  // Format: "{lastReadMessageId};{time of reading};{client message id}".
+  // The third value is not the message ID, except after our own markAsRead().
+  const lastReadMessageId = response.value.data.properties?.consumptionhorizon?.split(';')[0];
+  return ok(Number(lastReadMessageId) > 0 ? { lastReadMessageId } : {});
 }
 
 /**
@@ -205,9 +169,7 @@ export async function getUnreadStatus(
       latestMessageId = id;
     }
 
-    if (lastReadId && id === lastReadId) {
-      break;
-    }
+    if (lastReadId && Number(id) <= Number(lastReadId)) continue;
 
     if (!isFromMe) {
       unreadCount++;
