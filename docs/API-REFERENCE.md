@@ -880,6 +880,8 @@ Fetches a single message by ID with full content. No age/retention limit observe
 - Fetching full content for saved message stubs (from `48:saved`)
 - Getting a specific message when you have conversationId + messageId
 
+**Cards:** apps put Adaptive Cards in `properties.cards`, a JSON string with one entry per card (`contentType: "application/vnd.microsoft.card.adaptive"`, `content`, and `name` or `appName`). For a Microsoft Forms invitation, `content` is only a placeholder (`<span itemtype="http://schema.skype.com/InputExtension">`), so the title, the text and the link are only in the card. Link previews (Jira, Confluence, GitHub) also come as cards, and an entry with `sourceType: "APP_INSTALL_TO_CONVERSATION"` only asks to add the app to see the preview. `teams_get_message` and `teams_get_thread` return each card as `cards: [{ app?, title?, text?, links? }]`, with the text of its text blocks and facts and the URLs of its `Action.OpenUrl` actions.
+
 
 ---
 

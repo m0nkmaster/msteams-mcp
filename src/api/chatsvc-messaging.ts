@@ -10,6 +10,7 @@ import { CHATSVC_API, getMessagingHeaders, getSkypeAuthHeaders } from '../utils/
 import { ErrorCode, createError } from '../types/errors.js';
 import { type Result, ok, err } from '../types/result.js';
 import { getUserDisplayName } from '../auth/token-extractor.js';
+import { parseMessageCards, type MessageCard } from '../utils/parsers-cards.js';
 import { requireMessageAuth, requireMessageAuthWithConfig, getTeamsBaseUrl, getTenantId } from '../utils/auth-guards.js';
 import { stripHtml, extractLinks, buildMessageLink, buildOneOnOneConversationId, extractObjectId, markdownToTeamsHtml, hasMarkdownFormatting, escapeHtmlChars, sanitizeLinkUrl, parseReactions, parseSystemMessage, systemEventMris, describeSystemEvent, type ExtractedLink, type Reaction, type ReactionSummary, type SystemEvent } from '../utils/parsers.js';
 import { resolveNames } from './profile-api.js';
@@ -56,6 +57,8 @@ export interface ThreadMessage {
   clientMessageId?: string;
   isFromMe?: boolean;
   messageLink?: string;
+  /** Summaries of app cards in the message (forms, link previews): title, text and links. */
+  cards?: MessageCard[];
   links?: ExtractedLink[];
   /** People and groups @mentioned in the message (person, everyone, channel or tag). */
   mentions?: MessageMention[];
@@ -451,6 +454,7 @@ export async function getMessage(
     clientMessageId: msg.clientmessageid,
     isFromMe: fromMri === auth.userMri,
     messageLink,
+    cards: parseMessageCards(msg),
     links: links.length > 0 ? links : undefined,
     mentions: parseMentions(msg),
     threadRootId: isThreadReply ? rootMessageId : undefined,
@@ -583,6 +587,7 @@ export async function getThreadMessages(
       clientMessageId: msg.clientmessageid,
       isFromMe: fromMri === auth.userMri,
       messageLink,
+      cards: parseMessageCards(msg),
       links: links.length > 0 ? links : undefined,
       mentions: parseMentions(msg),
       threadRootId: isThreadReply ? rootMessageId : undefined,
