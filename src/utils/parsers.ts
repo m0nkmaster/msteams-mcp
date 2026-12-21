@@ -40,6 +40,7 @@ export {
   parseEmailResult,
   parseEmailSearchResults,
   normalizeEmailQuery,
+  normalizeTeamsQuery,
   parseGraphEmail,
   htmlToEmailText,
 } from './parsers-search.js';

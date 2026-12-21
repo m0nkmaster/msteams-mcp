@@ -382,12 +382,38 @@ const READ_STATUS_OPERATOR = /(^|[\s(])is:(unread|read)(?=$|[\s)])/gi;
  * Text inside double quotes is left as it is.
  */
 export function normalizeEmailQuery(query: string): string {
+  return replaceOutsideQuotes(query, READ_STATUS_OPERATOR, status =>
+    `isread:${status === 'unread' ? 'false' : 'true'}`);
+}
+
+const MESSAGE_TYPE_OPERATOR = /(^|[\s(])is:(message|channel|chat|meeting)s?(?=$|[\s)])/gi;
+
+/** chatsvc thread types behind each `is:` operator; `space` is a team's General channel. */
+const THREAD_TYPES: Record<string, string> = {
+  channel: 'topic OR space',
+  chat: 'chat',
+  meeting: 'meeting',
+  message: 'topic OR space OR chat OR meeting',
+};
+
+/**
+ * Rewrites `is:Channels`, `is:Chats`, `is:Meetings` and `is:Messages` into the
+ * thread type property that the Teams client filters on. Substrate does not
+ * know these operators: any `is:` term returns nothing. Text inside double
+ * quotes is left as it is.
+ */
+export function normalizeTeamsQuery(query: string): string {
+  return replaceOutsideQuotes(query, MESSAGE_TYPE_OPERATOR, type =>
+    `(Extension_SkypeSpaces_ConversationPost_Extension_ThreadType_String:(${THREAD_TYPES[type]}))`);
+}
+
+/** Replaces an operator (groups: what comes before it, its value) outside double quotes. */
+function replaceOutsideQuotes(query: string, operator: RegExp, replace: (value: string) => string): string {
   return query
     .split(/("[^"]*")/)
     .map((part, index) => index % 2 === 1
       ? part
-      : part.replace(READ_STATUS_OPERATOR, (_match, lead: string, status: string) =>
-        `${lead}isread:${status.toLowerCase() === 'unread' ? 'false' : 'true'}`))
+      : part.replace(operator, (_match, lead: string, value: string) => lead + replace(value.toLowerCase())))
     .join('');
 }
 
