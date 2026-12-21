@@ -10,6 +10,7 @@ import { ensureAuthenticated } from '../browser/auth.js';
 vi.mock('./token-refresh-http.js', () => ({ refreshTokensViaHttp: vi.fn() }));
 vi.mock('./token-extractor.js', () => ({ extractSubstrateToken: vi.fn(), extractMessageAuth: vi.fn(), getValidGraphToken: vi.fn() }));
 vi.mock('./session-store.js', () => ({ clearTokenCache: vi.fn() }));
+vi.mock('./session-lock.js', () => ({ withSessionLock: <T>(task: () => Promise<T>) => task() }));
 vi.mock('../browser/context.js', () => ({ createBrowserContext: vi.fn(async () => ({ page: {}, context: {} })), closeBrowser: vi.fn() }));
 vi.mock('../browser/auth.js', () => ({ ensureAuthenticated: vi.fn() }));
 
