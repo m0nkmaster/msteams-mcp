@@ -122,10 +122,11 @@ export function parseSearchResults(
   entitySets: unknown[] | undefined,
   linkContext?: LinkContext,
   options?: { members?: Set<string>; limit: number }
-): { results: TeamsSearchResult[]; total?: number; examined: number; moreInPage: boolean } {
+): { results: TeamsSearchResult[]; total?: number; examined: number; moreInPage: boolean; moreAvailable?: boolean } {
   const results: TeamsSearchResult[] = [];
   let examined = 0;
   let total: number | undefined;
+  let moreAvailable: boolean | undefined;
 
   if (!Array.isArray(entitySets)) {
     return { results, total, examined, moreInPage: false };
@@ -143,6 +144,9 @@ export function parseSearchResults(
         const rsTotal = rs.Total ?? rs.TotalCount ?? rs.TotalEstimate;
         if (typeof rsTotal === 'number') {
           total = rsTotal;
+        }
+        if (typeof rs.MoreResultsAvailable === 'boolean') {
+          moreAvailable = rs.MoreResultsAvailable;
         }
         
         const items = rs.Results as unknown[] | undefined;
@@ -169,7 +173,7 @@ export function parseSearchResults(
     }
   }
 
-  return { results, total, examined, moreInPage: false };
+  return { results, total, examined, moreInPage: false, moreAvailable };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

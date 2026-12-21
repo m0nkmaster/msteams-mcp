@@ -79,14 +79,22 @@ export async function searchMessages(
   let total: number | undefined;
   // Bound sparse searches. nextFrom always points at the first unexamined source hit.
   for (let page = 0; page < (members ? SECTION_SEARCH_PAGE_LIMIT : 1); page++) {
-    const response = await searchMessagePage(query, token.value, nextFrom, pageSize,
+    const fetchPage = () => searchMessagePage(query, token.value, nextFrom, pageSize,
       { members, limit: limit - results.length });
+    let response = await fetchPage();
+    // Now and then Substrate answers a later page with no items and "no more", as if
+    // the list ended there. The same request returns them a moment later, so ask again once.
+    if (response.ok && nextFrom > 0 && response.value.examined === 0 && response.value.moreAvailable === false) {
+      response = await fetchPage();
+    }
     if (!response.ok) return response;
     const parsed = response.value;
     nextFrom += parsed.examined;
-    hasMore = parsed.moreInPage || (parsed.examined > 0 && (parsed.total === undefined
-      ? members !== undefined || parsed.examined >= pageSize : nextFrom < parsed.total));
-    if (!members) total = parsed.total;
+    hasMore = parsed.moreInPage || (parsed.examined > 0 && (parsed.moreAvailable ?? (parsed.total === undefined
+      ? members !== undefined || parsed.examined >= pageSize : nextFrom < parsed.total)));
+    // Substrate's Total is an estimate, often too high. On the last page the count is exact.
+    const isLastPage = parsed.moreAvailable === false && !hasMore && (parsed.examined > 0 || nextFrom === 0);
+    if (!members) total = isLastPage ? nextFrom : parsed.total;
     results.push(...parsed.results);
     if (!hasMore || results.length >= limit) break;
   }
@@ -116,7 +124,9 @@ async function searchMessagePage(query: string, token: string, from: number, siz
       },
       from,
       size,
-      topResultsCount: 5,
+      // Top results come first on page 1 and then shift the pages after it, so
+      // messages were repeated and others never returned. Ask for the list alone.
+      topResultsCount: 0,
     }],
     QueryAlterationOptions: {
       EnableAlteration: true,

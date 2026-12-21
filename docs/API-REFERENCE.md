@@ -207,7 +207,7 @@ API URLs include regional identifiers based on the user's tenant location:
       },
       "from": 0,
       "size": 25,
-      "topResultsCount": 5
+      "topResultsCount": 0
     }
   ],
   "QueryAlterationOptions": {
@@ -261,7 +261,9 @@ API URLs include regional identifiers based on the user's tenant location:
 **Pagination:**
 - `from`: Starting offset (0, 25, 50, ...)
 - `size`: Page size (default 25, max ~50)
-- Response includes `Total` count
+- `Total` is an estimate and is often too high. `MoreResultsAvailable` on the result set says whether another page exists. On the last page `teams_search` reports the exact count.
+- With `topResultsCount` above 0, the top results come first and shift the pages after them, so some messages come twice and others never come. `teams_search` sends 0.
+- Now and then a later page comes back empty with `MoreResultsAvailable: false`, and the same request returns the items a moment later. `teams_search` asks again once.
 
 **Search Operators:**
 
