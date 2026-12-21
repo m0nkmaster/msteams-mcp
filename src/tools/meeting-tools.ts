@@ -21,6 +21,7 @@ import {
 export const GetMeetingsInputSchema = z.object({
   startDate: z.string().optional(),
   endDate: z.string().optional(),
+  includeAllDay: z.boolean().optional().default(false),
   limit: z.number().min(1).max(MAX_MEETING_LIMIT).optional().default(DEFAULT_MEETING_LIMIT),
 });
 
@@ -55,6 +56,10 @@ const getMeetingsToolDefinition: Tool = {
         type: 'string',
         description: 'End of date range (ISO 8601). Defaults to 7 days from now.',
       },
+      includeAllDay: {
+        type: 'boolean',
+        description: 'Also return all-day events, for example holidays and days when the office is closed (default: false, they are left out). They have isAllDay true, and startTime and endTime are dates (endTime is the day after the last day).',
+      },
       limit: {
         type: 'number',
         description: 'Maximum number of meetings to return (default: 50, max: 200). hasMore is true when the date range has more: raise the limit, or call again with startDate set to the startTime of the last meeting (that meeting comes again).',
@@ -74,6 +79,7 @@ async function handleGetMeetings(
   const result = await getCalendarView({
     startDate: input.startDate,
     endDate: input.endDate,
+    includeAllDay: input.includeAllDay,
     limit: input.limit,
   });
 

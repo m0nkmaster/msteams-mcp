@@ -30,9 +30,9 @@ export interface Meeting {
   id: string;
   /** Meeting subject/title. */
   subject: string;
-  /** Start time (ISO 8601). */
+  /** Start time (ISO 8601), or only the date for an all-day event. */
   startTime: string;
-  /** End time (ISO 8601). */
+  /** End time (ISO 8601). For an all-day event, the date after its last day. */
   endTime: string;
   /** Meeting organiser. */
   organizer: MeetingOrganizer;
@@ -52,6 +52,8 @@ export interface Meeting {
   isOrganizer: boolean;
   /** Event type (Single, Occurrence, Exception, SeriesMaster). */
   eventType: string;
+  /** Whether this is an all-day event (a holiday, for example). */
+  isAllDay: boolean;
 }
 
 /** Options for fetching calendar view. */
@@ -60,6 +62,8 @@ export interface CalendarViewOptions {
   startDate?: string;
   /** End of date range (ISO 8601). Defaults to 7 days from now. */
   endDate?: string;
+  /** Also return all-day events. Defaults to false. */
+  includeAllDay?: boolean;
   /** Maximum results to return. */
   limit?: number;
 }
@@ -118,11 +122,15 @@ function parseMeeting(raw: Record<string, unknown>): Meeting {
     showAs = 'OutOfOffice';
   }
 
+  // The API gives all-day events as midnight UTC of their date, which is the day before in the Americas.
+  const isAllDay = raw.isAllDayEvent === true;
+  const time = (value: unknown): string => isAllDay ? String(value).slice(0, 10) : value as string;
+
   return {
     id: raw.objectId as string,
     subject: (raw.subject as string) || '(No subject)',
-    startTime: raw.startTime as string,
-    endTime: raw.endTime as string,
+    startTime: time(raw.startTime),
+    endTime: time(raw.endTime),
     organizer: {
       name: (raw.organizerName as string) || 'Unknown',
       email: (raw.organizerAddress as string) || '',
@@ -135,6 +143,7 @@ function parseMeeting(raw: Record<string, unknown>): Meeting {
     showAs,
     isOrganizer: raw.isOrganizer === true,
     eventType: (raw.eventType as string) || 'Single',
+    isAllDay,
   };
 }
 
@@ -219,8 +228,8 @@ export async function getCalendarView(
     '$count': 'true',
     '$skip': '0',
     '$orderby': 'startTime asc',
-    // Filter out appointments (blocks), all-day events, and cancelled meetings
-    '$filter': 'isAppointment eq false and isAllDayEvent eq false and isCancelled eq false',
+    // Filter out appointments (blocks), cancelled meetings and, unless asked for, all-day events
+    '$filter': `isAppointment eq false${options.includeAllDay ? '' : ' and isAllDayEvent eq false'} and isCancelled eq false`,
     '$select': getSelectFields(),
   });
 
