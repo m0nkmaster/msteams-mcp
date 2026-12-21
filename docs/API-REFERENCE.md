@@ -1102,7 +1102,9 @@ This is a soft delete. Channel owners/moderators can delete others' messages.
 | Private Channel | `space` | `TeamsPrivateChannel` | `topicThreadTopic` |
 | Meeting Chat | `meeting` | `Meeting` | `topic` |
 | Group Chat | `chat` | `Chat` | `topic` or members |
-| 1:1 Chat | `chat` | `OneOnOne` | Other participant |
+| 1:1 Chat | `chat` | `OneToOneChat` | Other participant |
+
+Channels and group chats created long ago have `@thread.skype` IDs, so the ID alone cannot tell them apart. `teams_list_chats` and `teams_get_unread` use `threadType`, and the ID (`@thread.tacv2`, `@thread.v2`, `meeting_`, `@unq.gbl.spaces`) only when it is missing.
 
 ---
 
