@@ -1134,6 +1134,7 @@ async function handleGetMessage(
       contentType: msg.contentType,
       sender: msg.sender,
       timestamp: msg.timestamp,
+      editedAt: msg.editedAt,
       when: msg.when,
       quotedMessage: msg.quotedMessage,
       conversationId: msg.conversationId,
