@@ -37,6 +37,12 @@ export const DEFAULT_PEOPLE_LIMIT = 10;
 /** Maximum limit for people search. */
 export const MAX_PEOPLE_LIMIT = 50;
 
+/** Default limit for the members of a chat. */
+export const DEFAULT_CHAT_MEMBERS_LIMIT = 100;
+
+/** Maximum limit for the members of a chat. */
+export const MAX_CHAT_MEMBERS_LIMIT = 500;
+
 /** Default limit for frequent contacts. */
 export const DEFAULT_CONTACTS_LIMIT = 50;
 

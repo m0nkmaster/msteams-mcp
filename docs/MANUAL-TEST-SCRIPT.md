@@ -41,6 +41,7 @@ This is a test script for verifying all MCP tools work correctly before release.
 | `teams_send_message` | Send a message with optional @mentions (defaults to self-notes). Use `replyToMessageId` for thread replies, `attachments` to attach local files (chats only) |
 | `teams_get_chat` | Get conversation ID for 1:1 chat with a person |
 | `teams_create_group_chat` | Create a new group chat with multiple people (2+ others) |
+| `teams_get_chat_members` | List a chat's members and, with `messageId`, who has read that message |
 
 **@Mentions**: Use `@[DisplayName](mri)` syntax inline in content. Get MRI from `teams_search_people` or `teams_get_frequent_contacts`. Example: `"Hey @[John](8:orgid:abc...), check this"`
 

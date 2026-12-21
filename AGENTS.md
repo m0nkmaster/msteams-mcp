@@ -53,6 +53,7 @@ src/
 │   ├── chatsvc-reactions.ts # Add/remove emoji reactions
 │   ├── chatsvc-virtual.ts   # Saved messages, followed threads, save/unsave
 │   ├── chatsvc-readstatus.ts # Consumption horizons, mark as read, unread
+│   ├── chatsvc-members.ts   # Chat members and their read positions
 │   ├── csa-api.ts        # Favorites API (CSA)
 │   ├── calendar-api.ts   # Calendar/meetings API
 │   ├── transcript-api.ts # Meeting transcripts (Substrate WorkingSetFiles)

@@ -1294,6 +1294,27 @@ Only 1:1 and group chats list their members here. The list is empty for meeting 
 
 ---
 
+### Chat Members and Read Receipts
+
+`teams_get_chat_members` joins two calls, plus a profile lookup for the names:
+
+- `GET /api/chatsvc/{region}/v1/threads/{threadId}?view=msnp24Equivalent` has the `members` with their MRIs.
+- `GET /api/chatsvc/{region}/v1/threads/{threadId}/consumptionhorizons` has the read position of each member:
+
+```json
+{
+  "consumptionhorizons": [
+    { "id": "8:orgid:{guid}", "consumptionhorizon": "{lastReadMessageId};{timeOfReading};{clientMessageId}" }
+  ]
+}
+```
+
+Message IDs are arrival times in milliseconds, so a person has read a message when their `lastReadMessageId` is equal or higher.
+
+A member without an entry is unknown, not unread. 1:1 chats and groups of up to 12 people had an entry for almost everyone, a group of 44 only for 5 people, and meeting chats for nobody (an empty list or 403). Bots have no entry. In channels the positions return 403 and most rosters list one person, so the tool refuses them.
+
+---
+
 ### 1:1 Chat ID Format
 
 Conversation IDs for 1:1 chats are **predictable** - no API call needed:
