@@ -286,6 +286,14 @@ export const GRAPH_API = {
   /** Grant permissions on a drive item in the user's OneDrive. */
   driveItemInvite: (itemId: string) =>
     `${GRAPH_BASE_URL}/me/drive/items/${encodeURIComponent(itemId)}/invite`,
+
+  /** An event in the signed-in user's calendar. */
+  event: (eventId: string) =>
+    `${GRAPH_BASE_URL}/me/events/${encodeURIComponent(eventId)}`,
+
+  /** Answer a meeting invite: accept, tentativelyAccept or decline. */
+  eventResponse: (eventId: string, action: 'accept' | 'tentativelyAccept' | 'decline') =>
+    `${GRAPH_BASE_URL}/me/events/${encodeURIComponent(eventId)}/${action}`,
 } as const;
 
 // ─────────────────────────────────────────────────────────────────────────────
