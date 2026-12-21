@@ -21,6 +21,7 @@
 import { ErrorCode, createError } from '../types/errors.js';
 import { type Result, ok, err } from '../types/result.js';
 import {
+  extractMessageAuth,
   extractSubstrateToken,
   getValidAssignmentsToken,
   getValidGraphToken,
@@ -94,8 +95,16 @@ async function refreshCoreTokens(): Promise<Result<void>> {
 
   // ── Strategy 2: Browser refresh (fallback) ──────────────────────────
   const browser = await refreshViaHeadlessBrowser();
-  if (browser.ok) return browser;
-  return err({ ...browser.error, message: `${httpFailure}\n${browser.error.message}` });
+  if (!browser.ok) return err({ ...browser.error, message: `${httpFailure}\n${browser.error.message}` });
+
+  // ── Messaging cookies ───────────────────────────────────────────────
+  // The web client does not always leave skypetoken_asm and authtoken in its
+  // cookies. The refresh token the browser sign-in just obtained mints both.
+  if (!extractMessageAuth()) {
+    const messaging = await refreshTokensViaHttp();
+    if (!messaging.ok) log.warn('token-refresh', `Messaging cookies not renewed after browser refresh: ${messaging.error.message}`);
+  }
+  return browser;
 }
 
 /**
