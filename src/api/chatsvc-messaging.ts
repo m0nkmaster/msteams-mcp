@@ -13,6 +13,7 @@ import { getUserDisplayName } from '../auth/token-extractor.js';
 import { requireMessageAuth, requireMessageAuthWithConfig, getTeamsBaseUrl, getTenantId } from '../utils/auth-guards.js';
 import { stripHtml, extractLinks, buildMessageLink, buildOneOnOneConversationId, extractObjectId, markdownToTeamsHtml, hasMarkdownFormatting, escapeHtmlChars, sanitizeLinkUrl, parseReactions, parseSystemMessage, systemEventMris, describeSystemEvent, type ExtractedLink, type Reaction, type ReactionSummary, type SystemEvent } from '../utils/parsers.js';
 import { resolveNames } from './profile-api.js';
+import { extractSenderMri } from '../utils/parsers-identifiers.js';
 import { SELF_CHAT_ID, MRI_ORGID_PREFIX, DEFAULT_WAIT_SECONDS, DEFAULT_WAIT_INTERVAL_SECONDS, MAX_WAIT_SECONDS } from '../constants.js';
 import { formatHumanReadableDate } from './chatsvc-common.js';
 import { z } from 'zod';
@@ -379,7 +380,7 @@ export async function getMessage(
 
   const content = msg.content || '';
   const contentType = msg.messagetype || 'Text';
-  const fromMri = msg.from || '';
+  const fromMri = extractSenderMri(msg.from);
   const displayName = msg.imdisplayname || msg.displayName;
 
   const timestamp = msg.originalarrivaltime ||
@@ -505,7 +506,7 @@ export async function getThreadMessages(
     const content = msg.content || '';
     const contentType = msg.messagetype || 'Text';
 
-    const fromMri = msg.from || '';
+    const fromMri = extractSenderMri(msg.from);
     const displayName = msg.imdisplayname || msg.displayName;
 
     const timestamp = msg.originalarrivaltime ||
@@ -863,7 +864,7 @@ export async function extractParticipantNames(
   const senderNames = new Set<string>();
   for (const msg of messages) {
     const m = msg as RawChatsvcMessage;
-    const fromMri = m.from || '';
+    const fromMri = extractSenderMri(m.from);
     const displayName = m.imdisplayname;
 
     if (fromMri === auth.userMri || !displayName) {

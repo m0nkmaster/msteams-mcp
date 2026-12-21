@@ -26,6 +26,7 @@ export {
   extractActivityTimestamp,
   decodeBase64Guid,
   extractObjectId,
+  extractSenderMri,
   buildOneOnOneConversationId,
   type MessageLinkOptions,
   type LinkContext,
