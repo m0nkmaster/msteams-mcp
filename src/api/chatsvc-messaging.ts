@@ -16,6 +16,7 @@ import { resolveNames } from './profile-api.js';
 import { extractSenderMri } from '../utils/parsers-identifiers.js';
 import { SELF_CHAT_ID, MRI_ORGID_PREFIX, DEFAULT_WAIT_SECONDS, DEFAULT_WAIT_INTERVAL_SECONDS, MAX_WAIT_SECONDS } from '../constants.js';
 import { formatHumanReadableDate } from './chatsvc-common.js';
+import { parseMessageFiles, type MessageFile } from '../utils/parsers-files.js';
 import { z } from 'zod';
 import type { RawChatsvcMessage, RawConversationResponse, RawCreateThreadResponse } from '../types/api-responses.js';
 import type { ChatFileEntry } from '../types/teams.js';
@@ -60,6 +61,8 @@ export interface ThreadMessage {
   reactions?: Reaction[];
   /** Reaction counts keyed by emoji (e.g. { like: 3, heart: 1 }). */
   reactionSummary?: ReactionSummary;
+  /** Files attached to the message (name, type, and a URL for teams_download_file). */
+  files?: MessageFile[];
 }
 
 /** Result of getting thread messages. */
@@ -429,6 +432,7 @@ export async function getMessage(
     isThreadReply: isThreadReply || undefined,
     reactions,
     reactionSummary,
+    files: parseMessageFiles(msg),
   });
 }
 
@@ -558,6 +562,7 @@ export async function getThreadMessages(
       isThreadReply: isThreadReply || undefined,
       reactions,
       reactionSummary,
+      files: parseMessageFiles(msg),
     });
     if (systemEvent) systemEvents.push([messages[messages.length - 1], systemEvent]);
   }

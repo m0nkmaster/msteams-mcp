@@ -312,6 +312,7 @@ Conversation ID patterns: channels `19:xxx@thread.tacv2`; meetings `19:meeting_x
 - **User ID formats**: `extractObjectId()` in `parsers.ts` handles raw GUIDs, MRIs (`8:orgid:...`), tenant-suffixed IDs, base64 GUIDs (little-endian), and Skype IDs.
 - **Message sender**: chatsvc usually sends a message's `from` as a contacts URL (`https://.../v1/users/ME/contacts/8:orgid:...`), not a bare MRI. Pass it through `extractSenderMri()` before comparing it with `userMri` or returning it as `sender.mri`.
 - **Deleted messages**: returned with empty `content` and a `deletetime` property; filtered out in `getThreadMessages()` to avoid phantom "empty" messages.
+- **Images and files in messages**: pictures, emoji and GIFs are `<img>` tags in the content (`itemtype` `AMSImage`, `Emoji` or `CustomEmoji`; GIFs come from giphy.com). `stripHtml()` turns them into text (`[image]`, the emoji itself, `:name:`, `[GIF: title]`). Attached files are not in the content but in `properties.files`; `parseMessageFiles()` (`parsers-files.ts`) returns them as `files`, with a URL that `teams_download_file` accepts.
 - **Message ordering**: chatsvc can return its newest page first even with `startTime`. Follow `_metadata.backwardLink` to reach older messages. `getThreadMessages()` defaults to `order: 'desc'` but accepts `'asc'` for chronological reading.
 
 ### Chat file attachments
