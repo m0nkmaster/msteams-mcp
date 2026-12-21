@@ -1895,7 +1895,8 @@ The `TranscriptJson` field is a JSON string containing the full transcript:
       "FileData": {
         "FileName": "Meeting Recording.mp4",
         "FileExtension": "mp4",
-        "WebUrl": "https://sharepoint.com/..."
+        "FileUrl": "https://contoso-my.sharepoint.com/personal/john_contoso_com/Documents/Microsoft Teams Chat Files/Meeting Recording.mp4",
+        "WebUrl": "https://contoso-my.sharepoint.com/:v:/g/personal/john_contoso_com/EaBc..."
       },
       "SharedByDisplayName": "Smith, John",
       "SharedBySmtp": "john.smith@company.com"
@@ -1911,13 +1912,16 @@ The `TranscriptJson` field is a JSON string containing the full transcript:
 }
 ```
 
+For a file uploaded in a chat, `FileUrl` is the file path and `WebUrl` is the sharing link (the same as `fileInfo.shareUrl` in the message's `properties.files`). `teams_get_shared_files` returns them as `webUrl` and `shareUrl`.
+
 ### Downloading a File (Microsoft Graph)
 
 One flow serves both shared files and assignment attachments, as the Assignments web client does. The Graph token is only ever sent to `graph.microsoft.com`.
 
 1. **Resolve to a drive item.**
    - A Graph drive-item URL (`https://graph.microsoft.com/v1.0/drives/{driveId}/items/{itemId}`, an assignment `fileUrl`) is used as-is.
-   - A SharePoint/OneDrive web URL (a shared file's `webUrl`) goes through the shares API: `https://graph.microsoft.com/v1.0/shares/u!{base64url(webUrl)}/driveItem`. Verified live for OneDrive chat uploads (`-my.sharepoint.com/personal/…`), team-site file paths (`/sites/…`), and `/_layouts/15/Doc.aspx` viewer links.
+   - A SharePoint/OneDrive web URL (a shared file's `webUrl`) goes through the shares API: `https://graph.microsoft.com/v1.0/shares/u!{base64url(webUrl)}/driveItem`. Verified live for OneDrive chat uploads (`-my.sharepoint.com/personal/…`), team-site file paths (`/sites/…`), `/_layouts/15/Doc.aspx` viewer links, and sharing links (`/:v:/g/personal/…`).
+   - Send `Prefer: redeemSharingLink` with it, as the Teams client does when it opens or previews a chat file. For a sharing link this is the same as opening it in the browser. A recipient of a chat file may only have access through the sharing link until then: the file path can fail with `403 sharesAccessDenied` while the sharing link works.
 2. **Get the download link.**
    ```
    GET {driveItemUrl}?$select=name,size,file,currentUserRole,content.downloadUrl
