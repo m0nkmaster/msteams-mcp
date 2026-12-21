@@ -18,6 +18,7 @@ import { SELF_CHAT_ID, MRI_ORGID_PREFIX, DEFAULT_WAIT_SECONDS, DEFAULT_WAIT_INTE
 import { formatHumanReadableDate } from './chatsvc-common.js';
 import { parseMessageFiles, type MessageFile } from '../utils/parsers-files.js';
 import { z } from 'zod';
+import { withQuote, type QuoteReply } from './chatsvc-quote-reply.js';
 import type { RawChatsvcMessage, RawConversationResponse, RawCreateThreadResponse } from '../types/api-responses.js';
 import { splitQuotedReply, type QuotedMessage } from '../utils/parsers-quotes.js';
 import type { ChatFileEntry } from '../types/teams.js';
@@ -122,6 +123,12 @@ export interface SendMessageOptions {
    */
   replyToMessageId?: string;
   /**
+   * A message to answer with a quote of it, like Reply in a Teams chat (see
+   * `fetchQuoteReply()`): the message starts with the quoted author and a
+   * short preview. Meant for chats, which have no threads.
+   */
+  quote?: QuoteReply;
+  /**
    * How to interpret the content. Defaults to `markdown` (convert markdown +
    * @mentions + links to Teams HTML — the historical behaviour). Use `text` to
    * send verbatim with no reinterpretation, `html` for caller-supplied Teams
@@ -192,7 +199,8 @@ export function generateClientMessageId(): string {
  * - Reply to a thread: provide the channel's conversationId AND replyToMessageId
  * 
  * For chats (1:1, group, meeting), all messages go to the same conversation
- * without threading - just provide the conversationId.
+ * without threading - just provide the conversationId. To answer one message
+ * there, pass its quote.
  */
 export async function sendMessage(
   conversationId: string,
@@ -205,7 +213,7 @@ export async function sendMessage(
   }
   const { auth, region, baseUrl } = authResult.value;
 
-  const { replyToMessageId, contentType = 'markdown', subject, scheduleAt, files } = options;
+  const { replyToMessageId, quote, contentType = 'markdown', subject, scheduleAt, files } = options;
   const displayName = getUserDisplayName() || 'User';
 
   const clientMessageId = generateClientMessageId();
@@ -220,6 +228,12 @@ export async function sendMessage(
       return err(createError(
         ErrorCode.INVALID_INPUT,
         'Scheduled messages cannot include @mentions or attachments, or be thread replies. Remove scheduleAt, or the mention/attachments/replyToMessageId.'
+      ));
+    }
+    if (quote) {
+      return err(createError(
+        ErrorCode.INVALID_INPUT,
+        'Scheduled messages cannot quote a message. Remove scheduleAt or quoteMessageId.'
       ));
     }
     const parsedTime = parseScheduleTime(scheduleAt);
@@ -250,10 +264,10 @@ export async function sendMessage(
     return ok({ messageId: clientMessageId, scheduledFor: parsedTime.value.iso });
   }
 
-  // Build the message body
+  // Build the message body (a quote-reply is HTML that starts with the quote)
   const body: Record<string, unknown> = {
-    content: resolved.content,
-    messagetype: resolved.messagetype,
+    content: quote ? withQuote(quote, resolved.content, resolved.messagetype) : resolved.content,
+    messagetype: quote ? 'RichText/Html' : resolved.messagetype,
     contenttype: 'text',
     imdisplayname: displayName,
     clientmessageid: clientMessageId,
@@ -269,6 +283,9 @@ export async function sendMessage(
   }
   if (files && files.length > 0) {
     properties.files = JSON.stringify(files);
+  }
+  if (quote) {
+    properties.qtdMsgs = JSON.stringify([quote.reference]);
   }
   if (Object.keys(properties).length > 0) {
     body.properties = properties;

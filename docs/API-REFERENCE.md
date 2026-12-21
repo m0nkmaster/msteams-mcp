@@ -800,6 +800,18 @@ Drafts use a slightly different endpoint:
 
 **Special Conversation IDs:** See [Virtual Conversations](#virtual-conversations) for the full list (`48:notes`, `48:saved`, `48:threads`, etc.)
 
+**Quote-reply** (Reply on a message in a chat, `quoteMessageId` in `teams_send_message`): the content starts with a quote of the other message, and `properties.qtdMsgs` lists it (JSON string, up to 5 entries in the Teams client):
+```json
+{
+  "content": "<blockquote itemscope itemtype=\"http://schema.skype.com/Reply\" itemid=\"1769189921704\"><strong itemprop=\"mri\" itemid=\"8:orgid:{userId}\">Smith, John</strong><span itemprop=\"time\" itemid=\"1769189921704\"></span><p itemprop=\"preview\">Message content</p></blockquote><p>Reply text</p>",
+  "messagetype": "RichText/Html",
+  "properties": {
+    "qtdMsgs": "[{\"messageId\":1769189921704,\"sender\":\"8:orgid:{userId}\",\"time\":1769189921704}]"
+  }
+}
+```
+The preview is the quoted text on one line, without its own quote, cut at 200 characters with "…". Quote-replies sent by the Teams client come back with a `validationResult` (`"Valid"`) in each `qtdMsgs` entry and `hasValidMsgReferences: true`; in `48:notes`, chatsvc keeps `qtdMsgs` as sent.
+
 ---
 
 ### Get Messages
