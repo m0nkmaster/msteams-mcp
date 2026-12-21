@@ -470,7 +470,9 @@ Session files are encrypted at rest using AES-256-GCM with a key derived from:
 - Hostname
 - Username
 
-This means session files are machine-specific and cannot be copied between computers.
+The hostname can change with the network, so each file keeps the one that was used for its key, in `host`. A file saved by an older version has no `host`, and opens only with the same hostname.
+
+The encryption makes the files harder to read, but it does not protect them from someone who can read your home folder. Do not share them or copy them to another computer.
 
 ---
 

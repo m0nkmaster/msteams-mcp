@@ -15,10 +15,9 @@ const ALGORITHM = 'aes-256-gcm';
 /** Salt for key derivation. */
 const SALT = 'teams-mcp-credential-salt-v1';
 
-/** Derives an encryption key from machine-specific values. */
-function deriveKey(): Buffer {
-  // Combine hostname and username for machine-specific key
-  const machineId = `${os.hostname()}:${os.userInfo().username}`;
+/** Derives an encryption key from the given hostname and the current username. */
+function deriveKey(host: string): Buffer {
+  const machineId = `${host}:${os.userInfo().username}`;
   
   return crypto.scryptSync(machineId, SALT, 32);
 }
@@ -33,13 +32,20 @@ export interface EncryptedData {
   tag: string;
   /** Version marker for format compatibility. */
   version: number;
+  /**
+   * Hostname used for the key. The hostname can change with the network (on
+   * macOS, for example), so the current one may not open data saved before.
+   * Missing in data from older versions, which ignore this field.
+   */
+  host?: string;
 }
 
 /**
  * Encrypts a string value.
  */
 export function encrypt(plaintext: string): EncryptedData {
-  const key = deriveKey();
+  const host = os.hostname();
+  const key = deriveKey(host);
   const iv = crypto.randomBytes(16);
   
   const cipher = crypto.createCipheriv(ALGORITHM, key, iv);
@@ -54,20 +60,21 @@ export function encrypt(plaintext: string): EncryptedData {
     content: encrypted,
     tag: tag.toString('hex'),
     version: 1,
+    host,
   };
 }
 
 /**
  * Decrypts encrypted data.
  * 
- * @throws Error if decryption fails (wrong machine, corrupted data, etc.)
+ * @throws Error if decryption fails (another user, corrupted data, etc.)
  */
 export function decrypt(data: EncryptedData): string {
   if (data.version !== 1) {
     throw new Error(`Unsupported encryption version: ${data.version}`);
   }
   
-  const key = deriveKey();
+  const key = deriveKey(data.host ?? os.hostname());
   const iv = Buffer.from(data.iv, 'hex');
   const tag = Buffer.from(data.tag, 'hex');
   
