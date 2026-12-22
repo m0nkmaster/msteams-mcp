@@ -13,6 +13,7 @@ import { type Result, ok, err } from '../types/result.js';
 import { ErrorCode, createError } from '../types/errors.js';
 import { requireMessageAuth, requireSubstrateTokenAsync } from '../utils/auth-guards.js';
 import { formatTranscriptText, parseVttTranscript, type TranscriptEntry } from '../utils/parsers.js';
+import { isTeamsMediaUrl } from '../utils/parsers-images.js';
 import { getThreadMessages } from './chatsvc-messaging.js';
 import { MAX_THREAD_LIMIT } from '../constants.js';
 
@@ -208,13 +209,14 @@ async function getTranscriptFromMeetingChat(threadId: string): Promise<Result<Tr
   const thread = await getThreadMessages(threadId, { limit: MAX_THREAD_LIMIT });
   if (!thread.ok) return thread;
 
-  const recording = thread.value.messages.find(m => m.links?.some(l => l.contentType === 'amsTranscript'));
-  const transcriptUrl = recording?.links?.find(l => l.contentType === 'amsTranscript')?.url;
+  const recording = thread.value.messages.find(m => m.links?.some(l => l.contentType === 'amsTranscript' && isTeamsMediaUrl(l.url)));
+  const transcriptUrl = recording?.links?.find(l => l.contentType === 'amsTranscript' && isTeamsMediaUrl(l.url))?.url;
   if (!recording || !transcriptUrl) return null;
 
   const response = await httpRequest<string>(transcriptUrl, {
     method: 'GET',
     headers: { 'Authorization': `skype_token ${auth.value.skypeToken}` },
+    redirect: 'error',
   });
   if (!response.ok) return response;
 
