@@ -14,6 +14,7 @@ import { type Result, ok, err } from '../types/result.js';
 import { requireMessageAuthWithConfig } from '../utils/auth-guards.js';
 import { stripHtml } from '../utils/parsers.js';
 import { splitQuotedReply } from '../utils/parsers-quotes.js';
+import { parseMentions, type MessageMention } from '../utils/parsers-mentions.js';
 import { ErrorCode, createError } from '../types/errors.js';
 import {
   getConversations,
@@ -68,6 +69,8 @@ export interface NewMessageItem {
   snippet: string;
   /** For a quote-reply: the ID of the message it quotes, in the same conversation. */
   quotedMessageId?: string;
+  /** Each person or group @mentioned in the message; absent when there is none. */
+  mentions?: MessageMention[];
   /**
    * Only with `includeEdits`: true when this is an older message that was edited
    * after the previous call. Same `messageId` as before; `snippet` is the new text.
@@ -244,6 +247,7 @@ export function parseNewMessage(
     sentAt: messageTimestamp(message, id),
     snippet: truncateSnippet(stripHtml(content)),
     quotedMessageId: quotedMessage?.messageId,
+    mentions: parseMentions(message),
   };
 }
 
