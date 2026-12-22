@@ -417,7 +417,7 @@ Section searches match conversation IDs, including the parent channel of a threa
 
 - **Commands** are the tool names without the `teams_`/`get_` prefix (`search`, `send_message`, `thread`, `meetings`). Any unambiguous abbreviation works, so `send` reaches `send_message`; the full tool name always works too.
 - **Flags** are the tool's own parameters, in camelCase (`--conversationId`, `--threadRootId`, `--fromUrl`). A few short aliases exist where they read better: `--to`, `--msg`, `--reply`, `--user`, `--force`. Booleans work bare (`--markRead`) or with a value (`--markRead false`). Unknown flags are rejected with the list of valid ones.
-- **The first bare value** goes to the command's main parameter: `msteams search "query"` is `--query "query"`.
+- **The first bare value** goes to the command's main parameter: `msteams search "query"` is `--query "query"`, and `msteams thread "conversation-id"` is `--conversationId "conversation-id"`.
 - **Output** goes to stdout, diagnostics to stderr, so pipes and redirects behave. Colour and emoji appear only on a terminal, and `NO_COLOR` turns them off.
 - **Exit codes:** `0` success, `1` the tool failed, `2` the command was malformed.
 - **`--json`** prints the tool's JSON payload, ready for `jq`.
