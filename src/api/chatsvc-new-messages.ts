@@ -14,6 +14,7 @@ import { type Result, ok, err } from '../types/result.js';
 import { requireMessageAuthWithConfig } from '../utils/auth-guards.js';
 import { stripHtml } from '../utils/parsers.js';
 import { splitQuotedReply } from '../utils/parsers-quotes.js';
+import { parseMentions, type MessageMention } from '../utils/parsers-mentions.js';
 import { ErrorCode, createError } from '../types/errors.js';
 import {
   getConversations,
@@ -68,6 +69,13 @@ export interface NewMessageItem {
   snippet: string;
   /** For a quote-reply: the ID of the message it quotes, in the same conversation. */
   quotedMessageId?: string;
+  /** Each person or group @mentioned in the message; absent when there is none. */
+  mentions?: MessageMention[];
+  /**
+   * Only with `includeEdits`: true when this is an older message that was edited
+   * after the previous call. Same `messageId` as before; `snippet` is the new text.
+   */
+  isEdit?: true;
 }
 
 /** A conversation that could not be scanned this poll. */
@@ -99,6 +107,8 @@ export interface GetNewMessagesOptions {
   limitPerChat?: number;
   /** Include the caller's own messages (default false). */
   includeOwn?: boolean;
+  /** Also return older messages that were edited since the cursor (default false). */
+  includeEdits?: boolean;
   /** Injectable clock for tests. */
   now?: number;
 }
@@ -180,6 +190,23 @@ export function maxMessageId(messages: readonly RawChatsvcMessage[]): number {
   return max;
 }
 
+/** Highest message `version` in a page. It changes on every edit, reaction or delete. */
+function maxMessageVersion(messages: readonly RawChatsvcMessage[]): number {
+  let max = 0;
+  for (const message of messages) {
+    const version = Number(message.version);
+    if (!Number.isFinite(version) || version <= 0) continue;
+    max = Math.max(max, version);
+  }
+  return max;
+}
+
+/** Epoch ms of an ISO timestamp, or 0 when it is missing or invalid. */
+function timeOrZero(value: string | undefined): number {
+  const parsed = value ? Date.parse(value) : NaN;
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 /** True for messages that should appear in the feed (not control/system/deleted). */
 export function isFeedMessage(message: RawChatsvcMessage): boolean {
   const type = message.messagetype;
@@ -220,24 +247,29 @@ export function parseNewMessage(
     sentAt: messageTimestamp(message, id),
     snippet: truncateSnippet(stripHtml(content)),
     quotedMessageId: quotedMessage?.messageId,
+    mentions: parseMentions(message),
   };
 }
 
 /**
  * Picks the most recently active conversations that may hold something newer
  * than the cursor. A conversation is skipped when its last message is at or
- * before its own high-water mark (or the poll floor for an unseen chat).
+ * before its own high-water mark (or the poll floor for an unseen chat). With
+ * `includeEdits`, the last change to any message counts too.
  */
 export function selectConversationsToScan(
   conversations: readonly ChatSummary[],
   cursor: NewMessagesCursor | null,
   floorMs: number,
-  maxChats: number
+  maxChats: number,
+  includeEdits = false
 ): { conversations: ChatSummary[]; truncated: boolean } {
   const candidates = conversations
     .map(conversation => ({
       conversation,
-      lastMessageTime: new Date(conversation.lastMessageTime).getTime(),
+      lastMessageTime: includeEdits
+        ? Math.max(new Date(conversation.lastMessageTime).getTime() || 0, timeOrZero(conversation.lastChangeTime))
+        : new Date(conversation.lastMessageTime).getTime(),
     }))
     .filter(({ conversation, lastMessageTime }) => {
       const watermark = parseMessageId(cursor?.chats[conversation.conversationId]);
@@ -252,10 +284,15 @@ export function selectConversationsToScan(
   };
 }
 
-/** Orders feed items oldest first, breaking timestamp ties by numeric message ID. */
+/** When an item happened: the edit time for an edit, else the send time. */
+function itemTime(item: NewMessageItem): number {
+  return new Date(item.isEdit && item.editedAt ? item.editedAt : item.sentAt).getTime();
+}
+
+/** Orders feed items oldest first (edits by their edit time), breaking ties by numeric message ID. */
 export function orderNewMessages(items: NewMessageItem[]): NewMessageItem[] {
   return [...items].sort((a, b) => {
-    const byTime = new Date(a.sentAt).getTime() - new Date(b.sentAt).getTime();
+    const byTime = itemTime(a) - itemTime(b);
     if (byTime !== 0) return byTime;
     return (parseMessageId(a.messageId) ?? 0) - (parseMessageId(b.messageId) ?? 0);
   });
@@ -299,6 +336,7 @@ export async function getNewMessages(
     MAX_NEW_MESSAGES_PER_CHAT
   );
   const includeOwn = options.includeOwn ?? false;
+  const includeEdits = options.includeEdits ?? false;
 
   let cursor: NewMessagesCursor | null = null;
   if (options.after !== undefined) {
@@ -327,7 +365,8 @@ export async function getNewMessages(
     conversationsResult.value.conversations,
     cursor,
     floorMs,
-    maxChats
+    maxChats,
+    includeEdits
   );
 
   const chats: Record<string, string> = { ...(cursor?.chats ?? {}) };
@@ -371,10 +410,19 @@ export async function getNewMessages(
       : [];
 
     const pageMax = maxMessageId(rawMessages);
+    // With edits, also move past the last change (often a reaction), or the
+    // chat would be fetched again on every poll.
+    const changedThrough = includeEdits
+      ? Math.max(timeOrZero(conversation.lastChangeTime), maxMessageVersion(rawMessages))
+      : 0;
     // Freeze the upper bound on the first page. Messages arriving during the
     // backward walk belong to the next sweep.
-    const through = backlog?.through ?? Math.max(watermarkId ?? 0, pageMax, Date.parse(conversation.lastMessageTime));
-    const reachedBoundary = startTime !== undefined && rawMessages.some(message => {
+    const through = backlog?.through
+      ?? Math.max(watermarkId ?? 0, pageMax, timeOrZero(conversation.lastMessageTime), changedThrough);
+    // chatsvc returns only messages changed after startTime, newest ID first, so
+    // an older ID marks the end of the new ones. With edits, older edited
+    // messages can be on the next pages too, so read them all.
+    const reachedBoundary = !includeEdits && startTime !== undefined && rawMessages.some(message => {
       const id = parseMessageId(message.id);
       return id !== null && id <= startTime;
     });
@@ -397,11 +445,14 @@ export async function getNewMessages(
 
     for (const raw of rawMessages) {
       const id = parseMessageId(raw.id);
-      if (id === null || (startTime !== undefined && id <= startTime)) continue;
+      if (id === null) continue;
+      // An older message is only returned when it was edited after the cursor.
+      const isEdit = startTime !== undefined && id <= startTime;
+      if (isEdit && !(includeEdits && Number(raw.properties?.edittime) > startTime)) continue;
       if (!includeOwn && isFromUser(raw.from, auth.userMri)) continue;
 
       const item = parseNewMessage(raw, context);
-      if (item) items.push(item);
+      if (item) items.push(isEdit ? { ...item, isEdit: true } : item);
     }
   });
 

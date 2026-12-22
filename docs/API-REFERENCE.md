@@ -850,6 +850,8 @@ The preview is the quoted text on one line, without its own quote, cut at 200 ch
 
 A page holds at most 200 messages. `_metadata.backwardLink` points at the next-older page, so following it walks a conversation back to its start (verified on a busy channel: three contiguous pages back to five weeks ago). `teams_get_thread` returns its query parameters as `olderCursor` and replays them against its own messages URL, so the authenticated request never leaves the configured host.
 
+**Changed messages:** with `startTime`, a page holds only the messages whose `version` is after that time, newest ID first. These are the new messages, and older messages that were edited, reacted to or deleted after that time. `version` changes with each of these, so only `properties.edittime` says that a message was edited. `backwardLink` is there only when the page is full, and it keeps the `startTime` filter. In the conversation list, `lastUpdatedMessageId` and `lastUpdatedMessageVersion` point at the last changed message and its `version`. `teams_get_new_messages` uses them with `includeEdits`. Changes to older messages are only kept for some days: in a test, changes from 1 to 5 days before came back, and changes from 11 or more days before did not, even with an older `startTime`.
+
 **History limit:** someone added to a chat may not see the messages from before. The page then ends at the time they were added, with no error. `GET /v1/threads/{threadId}?view=msnp24Equivalent` says so in `shareHistoryTime` of your entry in `members`: ms since the epoch, or `0` when the whole history is shared. It can also be absent, which says nothing. `teams_get_thread` reads it when it finds no messages, to explain the empty result in `note`.
 
 ---
