@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](https://nodejs.org/)
 
-Give AI access to Microsoft Teams easily with your standard Teams login. 
+Give AI access to Microsoft Teams easily with your standard Teams login.
 
 > ### No Azure setup, app registration, Graph permissions or IT support required.
 Search messages and email, catch up on unread chats, read threads, send replies, retrieve meeting transcripts and more.
@@ -148,6 +148,7 @@ See [CLI Usage](#cli-usage) for commands, or run `msteams` for the command list.
 | `teams_get_new_messages` | New messages across conversations since an opaque cursor; cheap polling with compact summaries (`after`/`nextAfter`)                              |
 | `teams_get_message`  | Get a single message by ID with full content (any age); includes reactions and @mentions                                                              |
 | `teams_get_thread`   | Get messages from a conversation/thread; includes reactions and @mentions; `threadRootId` scopes to one channel thread; `fromUrl` accepts a Teams message deep link; `cursor` pages back through older history |
+| `teams_find_chat`    | Find chats by name, regardless if they are recent or old ones does                                                                                                 |
 | `teams_find_channel` | Find channels by name (your teams + org-wide discovery)                                                                                               |
 | `teams_list_teams`   | List the teams you are a member of, with all their channels (no search term needed)                                                                   |
 | `teams_get_tags`     | List a team's channel tags for tag @mentions                                                                                                          |

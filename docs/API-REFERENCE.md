@@ -550,6 +550,63 @@ Same as people search, but with empty `QueryString`. Returns ranked list of freq
 
 ---
 
+### Chat Search
+
+**Endpoint:** `POST https://substrate.office.com/search/api/v1/suggestions?scenario=powerbar`
+
+**Auth:** Bearer (Substrate). The same URL, token and `cvid`/`logicalId` body fields as the people search; only `EntityType` differs.
+
+Finds a chat by name. Used by `teams_find_chat`. It does NOT depend on the conversation list behind `teams_list_chats`.
+
+**Request:**
+```json
+{
+  "EntityRequests": [
+    {
+      "Query": {
+        "QueryString": "release planning",
+        "DisplayQueryString": "release planning"
+      },
+      "EntityType": "Chat",
+      "Size": 10
+    }
+  ],
+  "cvid": "uuid",
+  "logicalId": "uuid"
+}
+```
+
+**Response (fields read):**
+```json
+{
+  "Groups": [
+    {
+      "Suggestions": [
+        {
+          "EntityType": "ChatSuggestion",
+          "ThreadId": "19:abc@thread.v2",
+          "Name": "Release Planning",
+          "ThreadType": "Chat",
+          "LastMessageTime": "2026-10-21T14:12:58.0000000",
+          "TotalChatMembersCount": 7,
+          "ChatMembers": [{ "DisplayName": "Ana Silva" }]
+        }
+      ]
+    }
+  ]
+}
+```
+
+**Key Fields:**
+- `ThreadId`: Conversation ID for use with messaging APIs
+- `Name`: Chat name as shown in Teams
+- `ChatMembers`: Some of the members (a subset of `TotalChatMembersCount`)
+
+**Notes:**
+- This is a typeahead API: near matches can appear next to the exact one, so `teams_find_chat` sets `exactMatch` by comparing the name with the query (ignoring case and extra spaces).
+
+---
+
 ## People APIs
 
 ### Person Profile (Delve)
