@@ -6,7 +6,7 @@ import { z } from 'zod';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import type { RegisteredTool, ToolResult } from './index.js';
 import { handleApiResult } from './index.js';
-import { searchMessages, searchEmails, searchChannels } from '../api/substrate-api.js';
+import { searchMessages, searchEmails, searchChannels, searchChats } from '../api/substrate-api.js';
 import { getMyTeamsAndChannels } from '../api/csa-api.js';
 import { getEmail } from '../api/graph-mail-api.js';
 import { getThreadMessages, getConsumptionHorizon, getRoster, markAsRead, type GetThreadResult } from '../api/chatsvc-api.js';
@@ -47,6 +47,11 @@ export const GetThreadInputSchema = z.object({
 });
 
 export const FindChannelInputSchema = z.object({
+  query: z.string().min(1, 'Query cannot be empty'),
+  limit: z.number().min(1).max(MAX_CHANNEL_LIMIT).optional().default(DEFAULT_CHANNEL_LIMIT),
+});
+
+export const FindChatInputSchema = z.object({
   query: z.string().min(1, 'Query cannot be empty'),
   limit: z.number().min(1).max(MAX_CHANNEL_LIMIT).optional().default(DEFAULT_CHANNEL_LIMIT),
 });
@@ -149,6 +154,25 @@ const findChannelToolDefinition: Tool = {
       query: {
         type: 'string',
         description: 'Channel name to search for (partial match)',
+      },
+      limit: {
+        type: 'number',
+        description: 'Maximum number of results (default: 10, max: 50)',
+      },
+    },
+    required: ['query'],
+  },
+};
+
+const findChatToolDefinition: Tool = {
+  name: 'teams_find_chat',
+  description: 'Find Teams chats by name, the way the Teams search box does. Use it when you know a chat\'s name: teams_list_chats returns only the first page of a long conversation list, so a chat can be missing from it. Returns conversationId, topic, exactMatch (the topic equals the query, ignoring case and extra spaces), threadType, lastMessageTime, totalMembers and the names of some members. Matching is typeahead-style, so near matches can appear next to the exact one: check exactMatch. Use the conversationId with teams_get_thread, teams_send_message or teams_get_chat_members. For channels use teams_find_channel.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      query: {
+        type: 'string',
+        description: 'Chat name to search for, as shown in Teams',
       },
       limit: {
         type: 'number',
@@ -408,6 +432,19 @@ async function handleFindChannel(
   }));
 }
 
+async function handleFindChat(
+  input: z.infer<typeof FindChatInputSchema>
+): Promise<ToolResult> {
+  const result = await searchChats(input.query, input.limit);
+
+  return handleApiResult(result, (value) => ({
+    query: input.query,
+    count: value.returned,
+    exactMatches: value.exactMatches,
+    chats: value.results,
+  }));
+}
+
 async function handleListTeams(): Promise<ToolResult> {
   const result = await getMyTeamsAndChannels();
 
@@ -443,6 +480,12 @@ export const getThreadTool: RegisteredTool<typeof GetThreadInputSchema> = {
   handler: handleGetThread,
 };
 
+export const findChatTool: RegisteredTool<typeof FindChatInputSchema> = {
+  definition: findChatToolDefinition,
+  schema: FindChatInputSchema,
+  handler: handleFindChat,
+};
+
 export const findChannelTool: RegisteredTool<typeof FindChannelInputSchema> = {
   definition: findChannelToolDefinition,
   schema: FindChannelInputSchema,
@@ -468,4 +511,4 @@ export const getEmailTool: RegisteredTool<typeof GetEmailInputSchema> = {
 };
 
 /** All search-related tools. */
-export const searchTools = [searchTool, getThreadTool, findChannelTool, listTeamsTool, searchEmailTool, getEmailTool];
+export const searchTools = [searchTool, getThreadTool, findChannelTool, findChatTool, listTeamsTool, searchEmailTool, getEmailTool];

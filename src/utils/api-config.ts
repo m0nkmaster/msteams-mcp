@@ -1,8 +1,8 @@
 /**
  * API endpoint configuration and header utilities.
- * 
+ *
  * Centralises all API URLs and common request headers.
- * 
+ *
  * Region and base URLs are extracted from the user's session via DISCOVER-REGION-GTM,
  * supporting different Teams environments (commercial, GCC, GCC-High, etc.).
  */
@@ -35,7 +35,7 @@ export const DEFAULT_ASSIGNMENTS_BASE_URL = 'https://assignments.edu.cloud.micro
 
 /**
  * Substrate API endpoints.
- * 
+ *
  * Note: Substrate URLs may differ for GCC/GCC-High tenants. The base URL is
  * hardcoded to substrate.office.com as we haven't found a config source for it.
  * If issues are reported from government cloud users, we may need to add config.
@@ -43,18 +43,21 @@ export const DEFAULT_ASSIGNMENTS_BASE_URL = 'https://assignments.edu.cloud.micro
 export const SUBSTRATE_API = {
   /** Full-text message search. */
   search: `${DEFAULT_SUBSTRATE_BASE_URL}/searchservice/api/v2/query`,
-  
+
   /** People and message typeahead suggestions. */
   suggestions: `${DEFAULT_SUBSTRATE_BASE_URL}/search/api/v1/suggestions`,
-  
+
   /** Frequent contacts list. */
   frequentContacts: `${DEFAULT_SUBSTRATE_BASE_URL}/search/api/v1/suggestions?scenario=peoplecache`,
-  
+
   /** People search. */
   peopleSearch: `${DEFAULT_SUBSTRATE_BASE_URL}/search/api/v1/suggestions?scenario=powerbar`,
-  
+
   /** Channel search (org-wide, not just user's teams). */
   channelSearch: `${DEFAULT_SUBSTRATE_BASE_URL}/search/api/v1/suggestions?scenario=powerbar&setflight=TurnOffMPLSuppressionTeams,EnableTeamsChannelDomainPowerbar&domain=TeamsChannel`,
+
+  /** Chat search by chat name, regardless of its age or recent activity. */
+  chatSearch: `${DEFAULT_SUBSTRATE_BASE_URL}/search/api/v1/suggestions?scenario=powerbar`,
 } as const;
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -63,14 +66,14 @@ export const SUBSTRATE_API = {
 
 /**
  * Chat service API endpoint builders.
- * 
+ *
  * All functions accept an optional `baseUrl` parameter to support different
  * Teams environments. If not provided, uses DEFAULT_TEAMS_BASE_URL.
  */
 export const CHATSVC_API = {
   /**
    * Get messages URL for a conversation.
-   * 
+   *
    * For thread replies in channels, provide replyToMessageId to append
    * `;messageid={id}` to the conversation path. This tells Teams the message
    * is a reply to an existing thread rather than a new top-level post.
@@ -81,43 +84,43 @@ export const CHATSVC_API = {
       : conversationId;
     return `${baseUrl}/api/chatsvc/${region}/v1/users/ME/conversations/${encodeURIComponent(conversationPath)}/messages`;
   },
-  
+
   /** Get conversation metadata URL. */
   conversation: (region: string, conversationId: string, baseUrl = DEFAULT_TEAMS_BASE_URL) =>
     `${baseUrl}/api/chatsvc/${region}/v1/users/ME/conversations/${encodeURIComponent(conversationId)}`,
-  
+
   /** Save/unsave message metadata URL. */
   messageMetadata: (region: string, conversationId: string, messageId: string, baseUrl = DEFAULT_TEAMS_BASE_URL) =>
     `${baseUrl}/api/chatsvc/${region}/v1/users/ME/conversations/${encodeURIComponent(conversationId)}/rcmetadata/${messageId}`,
-  
+
   /** Edit a specific message URL. */
   editMessage: (region: string, conversationId: string, messageId: string, baseUrl = DEFAULT_TEAMS_BASE_URL) =>
     `${baseUrl}/api/chatsvc/${region}/v1/users/ME/conversations/${encodeURIComponent(conversationId)}/messages/${messageId}`,
-  
+
   /** Delete a specific message URL (soft delete). */
   deleteMessage: (region: string, conversationId: string, messageId: string, baseUrl = DEFAULT_TEAMS_BASE_URL) =>
     `${baseUrl}/api/chatsvc/${region}/v1/users/ME/conversations/${encodeURIComponent(conversationId)}/messages/${messageId}?behavior=softDelete`,
-  
+
   /** Get consumption horizons (read receipts) for a thread. */
   consumptionHorizons: (region: string, threadId: string, baseUrl = DEFAULT_TEAMS_BASE_URL) =>
     `${baseUrl}/api/chatsvc/${region}/v1/threads/${encodeURIComponent(threadId)}/consumptionhorizons`,
-  
+
   /** Update consumption horizon (mark as read) for a conversation. */
   updateConsumptionHorizon: (region: string, conversationId: string, baseUrl = DEFAULT_TEAMS_BASE_URL) =>
     `${baseUrl}/api/chatsvc/${region}/v1/users/ME/conversations/${encodeURIComponent(conversationId)}/properties?name=consumptionhorizon`,
-  
+
   /** Activity feed (notifications) messages. */
   activityFeed: (region: string, baseUrl = DEFAULT_TEAMS_BASE_URL) =>
     `${baseUrl}/api/chatsvc/${region}/v1/users/ME/conversations/${encodeURIComponent(NOTIFICATIONS_ID)}/messages`,
-  
+
   /** Message emotions (reactions) URL. */
   messageEmotions: (region: string, conversationId: string, messageId: string, baseUrl = DEFAULT_TEAMS_BASE_URL) =>
     `${baseUrl}/api/chatsvc/${region}/v1/users/ME/conversations/${encodeURIComponent(conversationId)}/messages/${messageId}/properties?name=emotions`,
-  
+
   /** Create a new thread (group chat). */
   createThread: (region: string, baseUrl = DEFAULT_TEAMS_BASE_URL) =>
     `${baseUrl}/api/chatsvc/${region}/v1/threads`,
-  
+
   /** Get a single message by ID. */
   singleMessage: (region: string, conversationId: string, messageId: string, baseUrl = DEFAULT_TEAMS_BASE_URL) =>
     `${baseUrl}/api/chatsvc/${region}/v1/users/ME/conversations/${encodeURIComponent(conversationId)}/messages/${messageId}`,
@@ -139,9 +142,9 @@ export const CHATSVC_API = {
 // Calendar API
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** 
+/**
  * Calendar/Meeting API endpoints.
- * 
+ *
  * The mt/part endpoints use partitioned regions (e.g., amer-02, emea-03).
  * Some tenants use non-partitioned URLs (e.g., /api/mt/emea).
  * The correct format is extracted from the user's session via DISCOVER-REGION-GTM.
@@ -149,9 +152,9 @@ export const CHATSVC_API = {
 export const CALENDAR_API = {
   /**
    * Get calendar view (meetings) for a date range.
-   * 
+   *
    * Uses OData-style query parameters for filtering and pagination.
-   * 
+   *
    * @param regionPartition - The full region-partition (e.g., "amer-02") or just region (e.g., "emea")
    * @param hasPartition - Whether the tenant uses partitioned URLs
    * @param baseUrl - Teams base URL (from config or default)
@@ -186,7 +189,7 @@ export const MT_API = {
 
 /**
  * Team tags API endpoints (middleTier).
- * 
+ *
  * Uses the same mt/part partitioned region pattern as Calendar.
  */
 export const TAGS_API = {
@@ -206,11 +209,11 @@ export const CSA_API = {
   /** Conversation folders (favourites) URL. */
   conversationFolders: (region: string, baseUrl = DEFAULT_TEAMS_BASE_URL, folderId?: string) =>
     `${baseUrl}/api/csa/${region}/api/v1/teams/users/me/conversationFolders${folderId ? `/${encodeURIComponent(folderId)}` : ''}?supportsAdditionalSystemGeneratedFolders=true&supportsSliceItems=true`,
-  
+
   /** Teams list (all teams/channels user is a member of). */
   teamsList: (region: string, baseUrl = DEFAULT_TEAMS_BASE_URL) =>
     `${baseUrl}/api/csa/${region}/api/v3/teams/users/me?isPrefetch=false&enableMembershipSummary=true`,
-  
+
   /** Custom emoji metadata. */
   customEmojis: (region: string, baseUrl = DEFAULT_TEAMS_BASE_URL) =>
     `${baseUrl}/api/csa/${region}/api/v1/customemoji/metadata`,
