@@ -510,6 +510,20 @@ export async function getThreadMessages(
   );
 
   if (!response.ok) {
+    // A 1:1 chat that nobody has written in has no chatsvc thread yet, so its
+    // predictable @unq.gbl.spaces id (from teams_get_chat) 404s.
+    if (response.error.code === ErrorCode.NOT_FOUND && extractOneOnOneMemberIds(conversationId)) {
+      return err(createError(
+        ErrorCode.NOT_FOUND,
+        'This 1:1 chat has not started yet: nobody has sent a message in it, so there is nothing to read.',
+        {
+          suggestions: [
+            'Sending a message with teams_send_message to this conversationId starts the chat',
+            'If you expected messages here, check the user IDs in the conversationId',
+          ],
+        }
+      ));
+    }
     return response;
   }
 

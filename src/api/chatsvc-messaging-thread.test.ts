@@ -1,13 +1,15 @@
 /**
  * getThreadMessages with system messages: readable text, named from the same
- * fetchShortProfile batch as the reactors.
+ * fetchShortProfile batch as the reactors. Also the error for a 1:1 chat that
+ * has not started yet.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { httpRequest } from '../utils/http.js';
 import { requireMessageAuthWithConfig } from '../utils/auth-guards.js';
 import { resolveNames } from './profile-api.js';
-import { ok } from '../types/result.js';
+import { ok, err } from '../types/result.js';
+import { ErrorCode, createError } from '../types/errors.js';
 import { getThreadMessages } from './chatsvc-messaging.js';
 
 vi.mock('../utils/http.js', () => ({ httpRequest: vi.fn() }));
@@ -86,5 +88,33 @@ describe('getThreadMessages with system messages', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.messages[1].content).toBe('Removed 1 member');
+  });
+});
+
+describe('getThreadMessages when the thread does not exist', () => {
+  const NOT_FOUND = createError(ErrorCode.NOT_FOUND, 'HTTP 404: {"errorCode":404,"message":"LocationLookupFailed"}');
+
+  it('says a 1:1 chat has not started yet', async () => {
+    mockHttp.mockResolvedValue(err(NOT_FOUND));
+
+    const result = await getThreadMessages('19:aaaa-1111_bbbb-2222@unq.gbl.spaces');
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe(ErrorCode.NOT_FOUND);
+    expect(result.error.message).toContain('has not started yet');
+    expect(result.error.suggestions[0]).toContain('teams_send_message');
+  });
+
+  it.each([
+    { kind: 'a group chat', conversationId: '19:abc@thread.v2' },
+    { kind: 'a channel', conversationId: '19:general@thread.tacv2' },
+    { kind: 'a 1:1 id that is not two user IDs', conversationId: '19:aaaa-1111@unq.gbl.spaces' },
+  ])('keeps the original 404 for $kind', async ({ conversationId }) => {
+    mockHttp.mockResolvedValue(err(NOT_FOUND));
+
+    const result = await getThreadMessages(conversationId);
+
+    expect(result).toEqual(err(NOT_FOUND));
   });
 });
