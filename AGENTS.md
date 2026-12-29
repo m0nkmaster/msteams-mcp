@@ -80,7 +80,7 @@ src/
 │   └── auth.ts           # Authentication detection and manual login handling
 ├── utils/
 │   ├── parsers.ts        # Pure parsing functions (barrel; testable submodules)
-│   ├── parsers-*.ts      # Parser submodules (html, markdown, search, people, channels, identifiers, reactions, system, virtual)
+│   ├── parsers-*.ts      # Parser submodules (html, markdown, search, people, channels, chats, identifiers, reactions, system, virtual)
 │   ├── http.ts           # HTTP client with retry, timeout, error handling
 │   ├── api-config.ts     # API endpoints and header configuration
 │   ├── logger.ts         # Prefixed logger used for all production logging

@@ -16,9 +16,11 @@ import {
   normalizeTeamsQuery,
   parsePeopleResults,
   parseChannelResults,
+  parseChatResults,
   filterChannelsByName,
   type PersonSearchResult,
   type ChannelSearchResult,
+  type ChatSearchResult,
   type LinkContext,
 } from '../utils/parsers.js';
 import { getSectionMembers } from './sections-api.js';
@@ -401,6 +403,70 @@ export async function getFrequentContacts(
   return ok({
     results: contacts,
     returned: contacts.length,
+  });
+}
+
+/** Chat search result. */
+export interface ChatSearchResultSet {
+  results: ChatSearchResult[];
+  returned: number;
+  /** Results whose name equals the query (ignoring case and extra spaces). */
+  exactMatches: number;
+}
+
+/**
+ * Searches the user's chats by name using the Substrate suggestions API: the
+ * same call the Teams search box makes. Unlike teams_list_chats, which reads only
+ * the first page of a paged conversation list, this finds a chat wherever it sits in that list.
+ *
+ * This is a typeahead API, so near matches can appear next to exact ones;
+ * `exactMatch` on each result tells them apart.
+ *
+ * @param query - Chat name to search for
+ * @param limit - Maximum number of results (default: 10, max: 50)
+ */
+export async function searchChats(
+  query: string,
+  limit: number = 10
+): Promise<Result<ChatSearchResultSet>> {
+  const tokenResult = await requireSubstrateTokenAsync();
+  if (!tokenResult.ok) {
+    return tokenResult;
+  }
+
+  const body = {
+    EntityRequests: [{
+      Query: {
+        QueryString: query,
+        DisplayQueryString: query,
+      },
+      EntityType: 'Chat',
+      Size: Math.min(limit, 50),
+    }],
+    cvid: crypto.randomUUID(),
+    logicalId: crypto.randomUUID(),
+  };
+
+  const response = await httpRequest<Record<string, unknown>>(
+    SUBSTRATE_API.chatSearch,
+    {
+      method: 'POST',
+      headers: getBearerHeaders(tokenResult.value),
+      body: JSON.stringify(body),
+    }
+  );
+
+  if (!response.ok) {
+    return handleSubstrateError(response);
+  }
+
+  const data = response.value.data as Record<string, unknown> | undefined;
+  const results = parseChatResults(data?.Groups as unknown[] | undefined, query).slice(0, limit);
+
+  return ok({
+    results,
+    returned: results.length,
+    exactMatches: results.filter(r => r.exactMatch).length,
   });
 }
 
