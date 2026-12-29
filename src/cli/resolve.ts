@@ -45,9 +45,20 @@ export function requiredProps(tool: Tool): string[] {
   return (tool.inputSchema.required ?? []) as string[];
 }
 
-/** The parameter a bare value after the command maps to: the first required string. */
+/**
+ * Commands whose main parameter is not in `required`, because a deep link
+ * (`fromUrl`) can stand in for it. A bare value still maps to it.
+ */
+const POSITIONAL_OVERRIDES: Record<string, string> = {
+  teams_get_thread: 'conversationId',
+  teams_wait_for_reply: 'conversationId',
+};
+
+/** The parameter a bare value after the command maps to: the override above, or the first required string. */
 export function positionalProp(tool: Tool): string | null {
   const props = schemaProps(tool);
+  const override = POSITIONAL_OVERRIDES[tool.name];
+  if (override && props[override]) return override;
   return requiredProps(tool).find(name => (props[name]?.type ?? 'string') === 'string') ?? null;
 }
 
@@ -201,8 +212,6 @@ export function parseToolArgs(tool: Tool, argv: string[], label = tool.name): Pa
   }
   Object.assign(args, explicitBooleans);
 
-  const missing = requiredProps(tool).filter(name => args[name] === undefined);
-
   const positional = positionalProp(tool);
   const [value, ...extra] = parsed.positionals;
   if (extra.length) {
@@ -214,9 +223,10 @@ export function parseToolArgs(tool: Tool, argv: string[], label = tool.name): Pa
     }
     if (args[positional] === undefined) {
       args[positional] = coerce(props[positional], value, positional);
-      missing.splice(missing.indexOf(positional), 1);
     }
   }
+
+  const missing = requiredProps(tool).filter(name => args[name] === undefined);
 
   if (missing.length > 0) {
     const positionalNote = positional && missing.includes(positional)

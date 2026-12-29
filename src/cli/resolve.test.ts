@@ -72,6 +72,13 @@ describe('positionalProp', () => {
   it('is absent when nothing is required', () => {
     expect(positionalProp(tool('teams_get_favorites'))).toBeNull();
   });
+
+  it.each(['teams_get_thread', 'teams_wait_for_reply'])(
+    'is conversationId for %s, where fromUrl can replace it',
+    (name) => {
+      expect(positionalProp(tool(name))).toBe('conversationId');
+    }
+  );
 });
 
 describe('parseToolArgs', () => {
@@ -100,6 +107,14 @@ describe('parseToolArgs', () => {
   it('applies flag aliases', () => {
     const { args } = parse('teams_send_message', ['hi', '--to', '19:abc']);
     expect(args).toEqual({ content: 'hi', conversationId: '19:abc' });
+  });
+
+  type BareConversationCase = { name: string; argv: string[]; want: Record<string, unknown> };
+  it.each<BareConversationCase>([
+    { name: 'teams_get_thread', argv: ['19:abc@thread.v2', '--limit', '5'], want: { conversationId: '19:abc@thread.v2', limit: 5 } },
+    { name: 'teams_wait_for_reply', argv: ['19:abc@thread.v2'], want: { conversationId: '19:abc@thread.v2' } },
+  ])('maps a bare value to conversationId for $name', ({ name, argv, want }) => {
+    expect(parse(name, argv).args).toEqual(want);
   });
 
   it('prefers an explicit flag over the positional', () => {
