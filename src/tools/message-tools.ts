@@ -316,7 +316,7 @@ const unsaveMessageToolDefinition: Tool = {
 
 const getChatToolDefinition: Tool = {
   name: 'teams_get_chat',
-  description: 'Get the conversation ID for a 1:1 chat with a person. Use this to start a new chat or find an existing one. The conversation ID can then be used with teams_send_message to send messages. The ID is built without a lookup, so the chat may not exist yet: then teams_get_thread says it has not started, and the first teams_send_message creates it.',
+  description: 'Get the conversation ID for a 1:1 chat with a person. Use this to start a new chat or find an existing one. The conversation ID can then be used with teams_send_message to send messages. The ID is built without a lookup, so the chat may not exist yet: then teams_get_thread says it could not be found and may not have started, and the first teams_send_message creates it.',
   inputSchema: {
     type: 'object',
     properties: {
