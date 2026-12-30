@@ -449,6 +449,9 @@ export async function getNewMessages(
       // An older message is only returned when it was edited after the cursor.
       const isEdit = startTime !== undefined && id <= startTime;
       if (isEdit && !(includeEdits && Number(raw.properties?.edittime) > startTime)) continue;
+      // An edit made after the first page froze `through` belongs to the next
+      // sweep, which starts at `through` and returns it then (not twice).
+      if (isEdit && Number(raw.properties?.edittime) > through) continue;
       if (!includeOwn && isFromUser(raw.from, auth.userMri)) continue;
 
       const item = parseNewMessage(raw, context);
