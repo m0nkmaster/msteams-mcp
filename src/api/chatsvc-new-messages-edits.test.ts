@@ -4,7 +4,8 @@
  * With startTime, chatsvc returns every message changed after that time:
  * new ones, and older ones that were edited, reacted to or deleted. Only
  * edits after the cursor are returned, and the cursor moves past the other
- * changes so the chat is not fetched again on every poll.
+ * changes so the chat is not fetched again on every poll. An edit made while a
+ * sweep reads older pages comes in the next sweep, once.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -189,6 +190,50 @@ describe('getNewMessages with includeEdits', () => {
     expect(second.value.items.map(item => [item.messageId, item.isEdit])).toEqual([[String(MARK - 10_000), true]]);
     expect(second.value.truncated).toBe(false);
     expect(decodeNewMessagesCursor(second.value.nextAfter)?.chats[CONVERSATION_ID]).toBe(String(newId));
+  });
+});
+
+describe('getNewMessages with an edit during a paged sweep', () => {
+  it('leaves an edit newer than the first page to the next sweep, so it comes once', async () => {
+    const newId = MARK + 5_000;
+    const oldId = MARK - 10_000;
+    // The second page is read after the first one froze the sweep at newId, and
+    // by then the older message was edited again.
+    const lateEdit = newId + 60_000;
+    let listCalls = 0;
+    mockHttp.mockImplementation(async url => {
+      if (url.includes('/conversations?')) {
+        listCalls++;
+        return httpOk({ conversations: [chatChangedAt(listCalls === 1 ? newId : lateEdit)] });
+      }
+      const startTime = Number(new URL(url).searchParams.get('startTime'));
+      if (new URL(url).searchParams.get('syncState') === 'older') {
+        return httpOk({ messages: [message(oldId, lateEdit, { edittime: lateEdit })] });
+      }
+      if (startTime === MARK) {
+        return httpOk({
+          messages: [message(newId, newId)],
+          _metadata: { backwardLink: `${BASE}/messages?startTime=${MARK}&syncState=older` },
+        });
+      }
+      // Next sweep, from the end of the first one: chatsvc returns what changed after it.
+      return httpOk({ messages: startTime < lateEdit ? [message(oldId, lateEdit, { edittime: lateEdit })] : [] });
+    });
+
+    const seen: Array<[string, boolean | undefined]> = [];
+    let after = cursorAtMark;
+    for (let poll = 0; poll < 3; poll++) {
+      const result = await getNewMessages({ after, includeEdits: true, limitPerChat: 1, now: NOW });
+      if (!result.ok) throw Error(result.error.message);
+      seen.push(...result.value.items.map((item): [string, boolean | undefined] => [item.messageId, item.isEdit]));
+      after = result.value.nextAfter;
+    }
+
+    expect(seen).toEqual([
+      [String(newId), undefined],
+      [String(oldId), true],
+    ]);
+    expect(decodeNewMessagesCursor(after)?.chats[CONVERSATION_ID]).toBe(String(lateEdit));
   });
 });
 
