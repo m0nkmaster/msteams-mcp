@@ -166,6 +166,7 @@ export const GetNewMessagesInputSchema = z.object({
   maxChats: z.number().int().min(1).max(MAX_THREAD_LIMIT).optional().default(DEFAULT_NEW_MESSAGES_MAX_CHATS),
   limitPerChat: z.number().int().min(1).max(MAX_NEW_MESSAGES_PER_CHAT).optional().default(DEFAULT_NEW_MESSAGES_PER_CHAT),
   includeOwn: z.boolean().optional().default(false),
+  includeEdits: z.boolean().optional().default(false),
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -629,7 +630,7 @@ const waitForReplyToolDefinition: Tool = {
 
 const getNewMessagesToolDefinition: Tool = {
   name: 'teams_get_new_messages',
-  description: 'Get new messages across all your chats, group chats, meetings and channels since the previous call. Cheaper than listing chats and reading every thread: each call reads one page of the conversation list and fetches messages only for chats with new activity or unfinished pages. Pass nextAfter from the previous response as after; omit after on the first run to get each conversation\'s most recent page (up to limitPerChat messages). Returns compact items (conversationId, topic, chatType, messageId, senderName, sentAt, snippet up to 200 chars), oldest first within each response (later responses can contain older backlog), plus nextAfter, truncated (true when more conversations/messages remain - call again with nextAfter to continue) and errors (per-conversation failures; other conversations still return). Your own messages are excluded unless includeOwn=true. Channel results are top-level posts; chatsvc does not return thread replies in the channel feed, so use teams_get_activity for mentions/replies or teams_get_thread with a threadRootId for those. Use teams_get_message with conversationId and messageId for full content, or teams_get_thread for context. Read-only and idempotent.',
+  description: 'Get new messages across all your chats, group chats, meetings and channels since the previous call. Cheaper than listing chats and reading every thread: each call reads one page of the conversation list and fetches messages only for chats with new activity or unfinished pages. Pass nextAfter from the previous response as after; omit after on the first run to get each conversation\'s most recent page (up to limitPerChat messages). Returns compact items (conversationId, topic, chatType, messageId, senderName, sentAt, snippet up to 200 chars), oldest first within each response (later responses can contain older backlog), plus nextAfter, truncated (true when more conversations/messages remain - call again with nextAfter to continue) and errors (per-conversation failures; other conversations still return). Your own messages are excluded unless includeOwn=true. With includeEdits=true it also returns older messages edited since the previous call, with isEdit=true and editedAt (same messageId, snippet is the new text); chats with only a reaction or a delete are then fetched once too. Channel results are top-level posts; chatsvc does not return thread replies in the channel feed, so use teams_get_activity for mentions/replies or teams_get_thread with a threadRootId for those. Use teams_get_message with conversationId and messageId for full content, or teams_get_thread for context. Read-only and idempotent.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -648,6 +649,10 @@ const getNewMessagesToolDefinition: Tool = {
       includeOwn: {
         type: 'boolean',
         description: 'Include your own messages (default false, since polling is usually for messages from others).',
+      },
+      includeEdits: {
+        type: 'boolean',
+        description: 'Also return older messages that were edited since the previous call, with isEdit=true (default false). Needs a cursor: the first run returns no edits. Teams keeps changes to older messages for only some days, so poll at least every few days.',
       },
     },
   },
@@ -1299,6 +1304,7 @@ async function handleGetNewMessages(
     maxChats: input.maxChats,
     limitPerChat: input.limitPerChat,
     includeOwn: input.includeOwn,
+    includeEdits: input.includeEdits,
   });
 
   if (!result.ok) {

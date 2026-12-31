@@ -43,6 +43,11 @@ export interface ChatSummary {
   teamName?: string;
   /** ISO timestamp of the last message, or empty if unknown. */
   lastMessageTime: string;
+  /**
+   * ISO timestamp of the last change to any message in the conversation: a new
+   * message, an edit, a reaction or a delete. Unset when chatsvc does not say.
+   */
+  lastChangeTime?: string;
   /** Display name of the last message's sender. */
   lastMessageFrom: string;
   /** Plain-text preview of the last message, truncated. */
@@ -112,11 +117,15 @@ export function parseConversation(raw: Record<string, unknown>): ChatSummary | n
   // System events (members added, calls) would strip to timestamps and MRIs, so describe them.
   const systemEvent = parseSystemMessage(messageType, rawContent, properties);
 
+  // chatsvc sets this to the version of the last changed message, in epoch ms.
+  const lastChange = Number(raw.lastUpdatedMessageVersion);
+
   return {
     conversationId: id,
     topic,
     chatType: classifyChatType(id, threadProperties),
     lastMessageTime,
+    ...(Number.isFinite(lastChange) && lastChange > 0 && { lastChangeTime: new Date(lastChange).toISOString() }),
     lastMessageFrom,
     lastMessagePreview: truncatePreview(systemEvent ? describeSystemEvent(systemEvent) : stripHtml(rawContent)),
   };
