@@ -1,13 +1,15 @@
 /**
  * getThreadMessages with system messages: readable text, named from the same
- * fetchShortProfile batch as the reactors.
+ * fetchShortProfile batch as the reactors. Also the error for a 1:1 chat that
+ * has not started yet.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { httpRequest } from '../utils/http.js';
 import { requireMessageAuthWithConfig } from '../utils/auth-guards.js';
 import { resolveNames } from './profile-api.js';
-import { ok } from '../types/result.js';
+import { ok, err } from '../types/result.js';
+import { ErrorCode, createError } from '../types/errors.js';
 import { getThreadMessages } from './chatsvc-messaging.js';
 
 vi.mock('../utils/http.js', () => ({ httpRequest: vi.fn() }));
@@ -86,5 +88,37 @@ describe('getThreadMessages with system messages', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.messages[1].content).toBe('Removed 1 member');
+  });
+});
+
+describe('getThreadMessages when the thread does not exist', () => {
+  const LOOKUP_FAILED = 'HTTP 404: {"errorCode":404,"message":"{\\"subCode\\":\\"LocationLookupFailed\\"}"}';
+
+  it('says a 1:1 chat could not be found and may not have started', async () => {
+    mockHttp.mockResolvedValue(err(createError(ErrorCode.NOT_FOUND, LOOKUP_FAILED)));
+
+    const result = await getThreadMessages('19:aaaa-1111_bbbb-2222@unq.gbl.spaces');
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe(ErrorCode.NOT_FOUND);
+    expect(result.error.message).toContain('could not be found');
+    expect(result.error.message).toContain('may not have started yet');
+    expect(result.error.suggestions[0]).toContain('Check both user IDs');
+    expect(result.error.suggestions[1]).toContain('teams_send_message');
+  });
+
+  it.each([
+    { kind: 'a group chat', conversationId: '19:abc@thread.v2', body: LOOKUP_FAILED },
+    { kind: 'a channel', conversationId: '19:general@thread.tacv2', body: LOOKUP_FAILED },
+    { kind: 'a 1:1 id that is not two user IDs', conversationId: '19:aaaa-1111@unq.gbl.spaces', body: LOOKUP_FAILED },
+    { kind: 'a different 404 on a 1:1 id', conversationId: '19:aaaa-1111_bbbb-2222@unq.gbl.spaces', body: 'HTTP 404: {"errorCode":404,"message":"MessageNotFound"}' },
+  ])('keeps the original 404 for $kind', async ({ conversationId, body }) => {
+    const original = createError(ErrorCode.NOT_FOUND, body);
+    mockHttp.mockResolvedValue(err(original));
+
+    const result = await getThreadMessages(conversationId);
+
+    expect(result).toEqual(err(original));
   });
 });

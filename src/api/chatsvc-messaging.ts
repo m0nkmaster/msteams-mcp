@@ -510,6 +510,25 @@ export async function getThreadMessages(
   );
 
   if (!response.ok) {
+    // A 1:1 chat that nobody has written in has no chatsvc thread yet, so its
+    // predictable @unq.gbl.spaces id (from teams_get_chat) fails the thread
+    // lookup. A wrong user ID fails the same way, so the error names both.
+    if (
+      response.error.code === ErrorCode.NOT_FOUND &&
+      response.error.message.includes('LocationLookupFailed') &&
+      extractOneOnOneMemberIds(conversationId)
+    ) {
+      return err(createError(
+        ErrorCode.NOT_FOUND,
+        'This 1:1 chat could not be found. A user ID in the conversationId may be wrong, or the chat may not have started yet (nobody has sent a message in it). (HTTP 404 LocationLookupFailed)',
+        {
+          suggestions: [
+            'Check both user IDs in the conversationId first, for example by getting it again with teams_get_chat',
+            'If the IDs are right, the chat has not started yet: the first teams_send_message to this conversationId starts it',
+          ],
+        }
+      ));
+    }
     return response;
   }
 
